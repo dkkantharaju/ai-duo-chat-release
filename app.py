@@ -165,6 +165,18 @@ except Exception:
     st.stop()
 
 
+try:
+    current_account_suspended = usage_guard.is_user_suspended(current_email)
+except Exception:
+    st.error("Account access controls are temporarily unavailable. Beta access is disabled.")
+    st.stop()
+
+if current_account_suspended:
+    st.error("This account is suspended. Contact the application administrator.")
+    st.button("Sign out", on_click=sign_out_and_clear)
+    st.stop()
+
+
 if st.session_state.pop("data_deletion_complete", False):
     st.success("Your AI Duo Chat usage record was deleted and this session has been signed out.")
     st.logout()
@@ -228,6 +240,43 @@ if is_admin:
             if admin_snapshot["recent_denials"]:
                 st.markdown("**Recent denied attempts**")
                 st.dataframe(admin_snapshot["recent_denials"], use_container_width=True, hide_index=True)
+
+    with st.sidebar.expander("Admin: account access controls", expanded=False):
+        account_to_manage = st.text_input(
+            "Google account email",
+            key="admin_account_email",
+            help="The application stores only an HMAC identity hash, not the email address.",
+        )
+        normalized_target = account_to_manage.strip().casefold()
+        if normalized_target in admin_emails:
+            st.warning("Administrator identities cannot be suspended with this control.")
+        elif normalized_target:
+            try:
+                currently_suspended = usage_guard.is_user_suspended(normalized_target)
+            except Exception:
+                st.error("Account access controls are temporarily unavailable.")
+            else:
+                st.caption(
+                    "Current status: suspended" if currently_suspended
+                    else "Current status: active or not yet registered"
+                )
+                if currently_suspended:
+                    if st.button("Restore account", key="admin_restore_account"):
+                        try:
+                            usage_guard.set_user_suspended(normalized_target, False)
+                            st.success("Account restored. It can sign in and submit requests again.")
+                        except Exception:
+                            st.error("The account status could not be updated.")
+                else:
+                    if st.button("Suspend account", key="admin_suspend_account"):
+                        try:
+                            usage_guard.set_user_suspended(normalized_target, True)
+                            st.success(
+                                "Account suspended. Existing sessions will be blocked "
+                                "on their next request."
+                            )
+                        except Exception:
+                            st.error("The account status could not be updated.")
 
 
 # A browser session can change Google accounts. Never carry one user's chat history
