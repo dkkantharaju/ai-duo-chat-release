@@ -891,3 +891,43 @@ def test_public_preview_capacity_denial_is_visible_to_admin(tmp_path):
     assert snapshot["denial_reasons"] == [
         {"reason": "active_user_capacity", "count": 1}
     ]
+
+def test_sqlite_usage_guard_admin_can_suspend_and_restore_hmac_identity(tmp_path):
+    guard = SQLiteUsageGuard(
+        tmp_path / "usage.sqlite3",
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        clock=lambda: 1000,
+    )
+    email = "suspended-user@example.com"
+
+    assert not guard.is_user_suspended(email)
+    assert guard.set_user_suspended(email, True)
+    assert guard.is_user_suspended(email)
+    allowed, message = guard.reserve_chat_turn(email)
+    assert not allowed
+    assert "suspended" in message.lower()
+
+    snapshot = guard.admin_usage_snapshot()
+    assert snapshot["denial_reasons"] == [
+        {"reason": "account_suspended", "count": 1}
+    ]
+    assert email not in repr(snapshot)
+
+    assert not guard.set_user_suspended(email, False)
+    assert not guard.is_user_suspended(email)
+    assert guard.reserve_chat_turn(email)[0]
+
+
+def test_sqlite_usage_guard_rejects_invalid_suspension_arguments(tmp_path):
+    import pytest
+
+    guard = SQLiteUsageGuard(
+        tmp_path / "usage.sqlite3",
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        clock=lambda: 1000,
+    )
+    with pytest.raises(ValueError, match="boolean"):
+        guard.set_user_suspended("alice@example.com", "yes")
+    with pytest.raises(ValueError, match="identity"):
+        guard.set_user_suspended("", True)
+
