@@ -23,7 +23,7 @@ Do not include live API keys, passwords, personal data, or private conversation 
 ## Beta request limits and residual risks
 
 - Chat-turn reservations are stored transactionally in SQLite: five per user per minute and 30 per user per UTC day; global caps are 10 per minute and 100 per UTC day.
-- Provider-call reservations are tracked separately: per user, OpenAI 10/minute and 60/day, Gemini 5/minute and 30/day; global OpenAI 20/minute and 200/day, Gemini 10/minute and 100/day. A combined assessment uses an additional OpenAI reservation.
+- Provider-call reservations are tracked separately: per user, OpenAI 10/minute and 60/day, Gemini 5/minute and 30/day; global OpenAI 20/minute and 200/day, Gemini 10/minute and 100/day. A combined assessment uses an additional OpenAI reservation. OpenAI and Gemini response output is capped at 1,200 tokens per call, and combined assessment output at 800 tokens. Incomplete provider responses are treated as failures and are not sent into combined assessment.
 - Production must set `AI_DUO_USAGE_DB` to a file on mounted durable storage. On Render, the app fails closed if this setting is absent. The database uses the stable Streamlit OAuth cookie secret as an HMAC key; raw email addresses are not stored. Keep that cookie secret stable while retaining the database.
 - Request events older than 48 hours are deleted. An identity hash is removed after 30 days of inactivity. The database contains usage metadata only, not prompts or responses.
 - SQLite supports one service instance and concurrent requests through database transactions; it is not a shared multi-replica database. Use a shared transactional store before scaling.
