@@ -7,6 +7,7 @@ from google import genai
 from google.genai import types
 
 from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, is_admin_identity, validate_access_configuration, reserve_provider_call_safely, clear_provider_credentials, delete_user_data_and_clear_session
+from postgres_usage import PostgresUsageGuard
 
 # ---------------- PAGE SETTINGS ----------------
 
@@ -117,31 +118,49 @@ current_email = current_email.strip().casefold()
 # that mount. Never silently fall back to ephemeral container storage on Render.
 
 usage_db_path = os.environ.get("AI_DUO_USAGE_DB", "").strip()
+usage_database_url = os.environ.get("AI_DUO_USAGE_DATABASE_URL", "").strip()
 is_render = any(
     os.environ.get(name)
     for name in ("RENDER", "RENDER_SERVICE_ID", "RENDER_EXTERNAL_URL", "RENDER_INSTANCE_ID")
 )
-if is_render and (
-    not usage_db_path or not os.path.isabs(usage_db_path)
-):
+
+if usage_db_path and usage_database_url:
     st.error(
-        "AI Duo Chat beta is disabled because AI_DUO_USAGE_DB must be an absolute path "
-        "on mounted durable storage."
+        "Configure exactly one usage backend: AI_DUO_USAGE_DB (SQLite) or "
+        "AI_DUO_USAGE_DATABASE_URL (PostgreSQL)."
     )
     st.stop()
 
-if not usage_db_path:
+if is_render and not (
+    usage_database_url
+    or (usage_db_path and os.path.isabs(usage_db_path))
+):
+    st.error(
+        "AI Duo Chat beta is disabled because Render requires either an absolute "
+        "AI_DUO_USAGE_DB path on mounted durable storage or a PostgreSQL "
+        "AI_DUO_USAGE_DATABASE_URL."
+    )
+    st.stop()
+
+if not usage_db_path and not usage_database_url:
     usage_db_path = os.path.join(os.getcwd(), ".data", "usage.sqlite3")
 
 try:
-    usage_guard = SQLiteUsageGuard(
-        usage_db_path,
-        identity_secret=auth_config["cookie_secret"],
-    )
+    if usage_database_url:
+        usage_guard = PostgresUsageGuard(
+            usage_database_url,
+            identity_secret=auth_config["cookie_secret"],
+        )
+    else:
+        usage_guard = SQLiteUsageGuard(
+            usage_db_path,
+            identity_secret=auth_config["cookie_secret"],
+        )
 except Exception:
     st.error(
         "Persistent usage controls could not be initialized. Beta access is disabled. "
-        "Check AI_DUO_USAGE_DB, durable storage permissions, and the stable OAuth cookie secret."
+        "Check the configured database, its network access and permissions, "
+        "and the stable OAuth cookie secret."
     )
     st.stop()
 
