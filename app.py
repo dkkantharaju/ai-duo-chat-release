@@ -73,15 +73,14 @@ admin_emails = normalize_email_list(get_config_value("ADMIN_EMAILS"))
 
 if (
     not auth_configured
-    or len(allowed_emails) > 50
+    or (access_mode == "invite_only" and (not allowed_emails or len(allowed_emails) > 50))
     or not admin_emails
     or len(admin_emails) > 10
-    or (access_mode == "invite_only" and not allowed_emails)
 ):
     st.error(
         "AI Duo Chat access is disabled. Verify Google OIDC settings, configure "
-        "1–50 allowed emails for invite_only mode, and configure 1–10 ADMIN_EMAILS "
-        "for public mode."
+        "1–50 ALLOWED_EMAILS for invite_only mode, and configure 1–10 ADMIN_EMAILS "
+        "in every access mode."
     )
     st.stop()
 
