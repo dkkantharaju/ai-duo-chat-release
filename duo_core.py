@@ -57,24 +57,37 @@ def _usable_answer(value, provider):
     return provider_result_status(provider, value) == "Completed"
 
 
-def _safe_provider_error(exc):
-    """Return a short provider diagnostic without exposing credentials or prompts."""
+def _redact_sensitive_text(value):
+    """Redact provider keys and credential values from untrusted diagnostics."""
     import re
 
+    if not isinstance(value, str):
+        return ""
+    value = re.sub(r"\bAIza[0-9A-Za-z_-]{20,}\b", "[redacted-key]", value)
+    value = re.sub(r"\bsk-[A-Za-z0-9_-]{10,}\b", "[redacted-key]", value)
+    value = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [redacted]", value)
+    value = re.sub(
+        r"""(?i)(["']?(?:api[_-]?key|x-goog-api-key|authorization|access[_-]?token|client[_-]?secret|key)["']?\s*[:=]\s*["']?)([^"'\s,;&}]+)""",
+        r"\1[redacted]",
+        value,
+    )
+    return value
+
+
+def _safe_provider_error(exc):
+    """Return a short provider diagnostic without exposing credentials or prompts."""
     status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
     code = getattr(exc, "reason", None) or getattr(exc, "error_code", None)
     message = getattr(exc, "message", None) or ""
-    if not isinstance(message, str):
-        message = ""
-    message = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "[redacted-key]", message)
-    message = re.sub(r"sk-[A-Za-z0-9_-]{10,}", "[redacted-key]", message)
-    message = re.sub(r"(?i)bearer[ ]+[^ ]+", "Bearer [redacted]", message)
-    message = " ".join(message.split())[:240]
+    message = " ".join(_redact_sensitive_text(message).split())[:240]
     parts = [type(exc).__name__]
     if status is not None:
-        parts.append(f"HTTP {status}")
-    if code is not None and str(code) not in parts:
-        parts.append(str(code)[:80])
+        safe_status = _redact_sensitive_text(str(status))[:40]
+        parts.append(f"HTTP {safe_status}")
+    if code is not None:
+        safe_code = _redact_sensitive_text(str(code))[:80]
+        if safe_code and safe_code not in parts:
+            parts.append(safe_code)
     if message:
         parts.append(message)
     return ": ".join(parts)
@@ -113,7 +126,7 @@ def request_gemini(client, model, prompt):
         return GEMINI_MISSING
     started = time.monotonic()
     logger = logging.getLogger(__name__)
-    logger.info("Gemini request started (model=%s, attempts=1)", model)
+    logger.info("Gemini request started (attempts=1)")
     try:
         response = client.interactions.create(
             model=model,
@@ -122,8 +135,7 @@ def request_gemini(client, model, prompt):
         )
         result = _completed_response_text(response, "Gemini")
         logger.info(
-            "Gemini request completed (model=%s, elapsed_ms=%d, has_answer=%s)",
-            model,
+            "Gemini request completed (elapsed_ms=%d, has_answer=%s)",
             int((time.monotonic() - started) * 1000),
             provider_result_status("Gemini", result) == "Completed",
         )
@@ -134,8 +146,7 @@ def request_gemini(client, model, prompt):
         error_type = type(exc).__name__.lower()
         elapsed_ms = int((time.monotonic() - started) * 1000)
         logger.warning(
-            "Gemini request failed after one API attempt (model=%s, elapsed_ms=%d, error=%s)",
-            model,
+            "Gemini request failed after one API attempt (elapsed_ms=%d, error=%s)",
             elapsed_ms,
             detail,
         )
