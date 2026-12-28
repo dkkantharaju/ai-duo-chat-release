@@ -1,5 +1,101 @@
 # AI Duo Chat
 
-A collaboration platform connecting ChatGPT and Gemini.
+AI Duo Chat is a Streamlit application that sends a question to OpenAI and Google Gemini independently, shows each provider's live status and response, and optionally asks OpenAI to compare the answers.
 
-Public release candidate.
+## Features
+
+- Independent OpenAI and Gemini responses, each with its own live Thinking, Completed, Failed, Timed out, or Not configured status.
+- One Gemini API attempt per submitted message; automatic retries are disabled to avoid consuming additional quota.
+- Optional combined assessment that identifies agreements, disagreements, omissions, and possible inaccuracies.
+- Configurable model identifiers.
+- Conversation history held in the active Streamlit session, with a bounded recent history.
+- Invite-only Google sign-in using OpenID Connect (OIDC) and a server-side approved-email allowlist.
+- Per-user and overall request-count limits for a small beta.
+
+## Requirements
+
+- Python 3.11 or newer.
+- An OpenAI API key with access to a Responses API model for ChatGPT responses.
+- A Google Gemini API key with access to a supported Gemini model for Gemini responses.
+- A Google OAuth/OIDC web client for sign-in.
+
+Provider access, model availability, quotas, and pricing are controlled by the providers and may change. The current default models are gpt-6-luna for OpenAI and gemini-3.5-flash-lite for Gemini; both model identifiers can be changed in the sidebar. Each provider is called independently. The Gemini SDK and application make one API attempt per submitted message; transient HTTP 503 errors are reported but not retried. The combined assessment sends the user's question and both assistants' responses (including Gemini's response) to OpenAI for comparison. It makes an additional OpenAI API request and may incur additional charges. API usage is billed by the providers according to account usage, model, and pricing.
+
+## Run locally
+
+1. Create and activate a Python virtual environment.
+2. Install dependencies:
+
+   ```bash
+   python -m pip install -r requirements.txt
+   ```
+
+3. Create `.streamlit/secrets.toml`. Keep it out of Git:
+
+   ```toml
+   ALLOWED_EMAILS = ["your-google-account@example.com"]
+
+   [auth]
+   redirect_uri = "http://localhost:8501/oauth2callback"
+   cookie_secret = "replace-with-a-random-secret-at-least-32-characters-long"
+   client_id = "your-google-oauth-client-id"
+   client_secret = "your-google-oauth-client-secret"
+   server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
+   ```
+
+   Configure provider API keys separately as environment variables `OPENAI_API_KEY` and `GEMINI_API_KEY`, or add them as top-level entries in the local secrets file.
+
+4. Register the exact local redirect URI with your Google OAuth client.
+5. Start the application:
+
+   ```bash
+   streamlit run app.py
+   ```
+
+The application fails closed unless the OIDC settings and an allowlist containing 1–50 approved email addresses are configured. Google sign-in authenticates an identity; the app's own allowlist decides whether that identity may use the beta. The app requires Google's `email_verified` claim and a valid, unexpired identity token.
+
+## Stage 1: invite-only hosted beta
+
+The hosted app is designed to be reachable by URL but usable only by approved Google accounts. On Render:
+
+1. Create a Google OAuth client for a Web application.
+2. Register `https://ai-duo-chat.onrender.com/oauth2callback` as an authorized redirect URI.
+3. Add a Render Secret File named `secrets.toml` containing the `ALLOWED_EMAILS` array and the `[auth]` settings shown above, using the real OAuth client values and a strong random cookie secret.
+4. Set the Render start command to `bash render_start.sh`. The script copies the secret file from Render's secret-file mount into Streamlit's ignored `.streamlit/secrets.toml` path at startup.
+5. Keep `OPENAI_API_KEY` and `GEMINI_API_KEY` in Render environment variables. Never put provider credentials in Git or share them with beta users.
+6. Keep the service to one running instance while using in-process limits. Verify provider usage controls and costs before inviting users.
+
+The initial beta limits are five chat turns per user per minute and 30 per user per UTC day, plus an overall cap of 10 turns per minute and 100 per UTC day across the Python process. These limits count chat turns, not provider calls: one turn may make two calls, or three when combined assessment is enabled. The counters reset on process restart and do not coordinate multiple processes or replicas. They are a small-beta safeguard, not a durable monetary spend cap.
+
+An OpenAI API account with no available credits will continue to return a provider error; no credits are purchased or billing settings changed by this project. Gemini quota and billing are separate. A consumer ChatGPT or Google AI subscription does not fund the corresponding developer API.
+
+## Data and privacy
+
+Questions and bounded prior conversation context are sent to each configured provider independently to generate its response. If combined assessment is enabled, the question and both providers' responses are also sent to OpenAI; this includes sharing Gemini's response with OpenAI. Review the applicable provider privacy terms and data controls before use.
+
+The app keeps recent conversation records in Streamlit session state only; it does not currently provide a persistent conversation database, export, or account-based deletion workflow. The app clears the current session history when the user signs out or the signed-in Google account changes. Hosting infrastructure and its operators may have their own logging and retention behavior.
+
+Do not submit passwords, access tokens, confidential business information, personal data, or other sensitive information unless you are authorized to share it with the configured providers and hosting service.
+
+## Current limitations
+
+- The Google allowlist is authorization for a small invite-only beta, not a complete production identity-management or account-administration system.
+- Request limits and login/session behavior are process-local. They are not durable across restarts or shared across replicas. Do not scale beyond one process until an external durable rate-limit and spend-control store is implemented.
+- Provider credentials are held by the service. All approved beta users share the provider quotas and billing account.
+- There is no durable per-user monetary cap, abuse-monitoring dashboard, persistent chat storage, chat export, or account deletion workflow.
+- Default model IDs (`gpt-6-luna` and `gemini-3.5-flash-lite`) are configurable and must be checked against current provider availability and account access. A provider can return quota errors (HTTP 429), transient capacity errors (HTTP 503), or timeouts; the app does not retry Gemini requests automatically.
+- The project is experimental and is not a substitute for independent verification of AI-generated answers.
+
+> **Pillow security pin:** As of 2026-12-28, the GitHub advisory for CVE-2026-137940 lists no patched PyPI version (13.0.0 remains affected). The dependency is pinned to the immutable upstream Pillow commit f1d7ae17507a9131ee5f7599dd045a6ef4d40e08, which contains the upstream fix. This is a source-build pin, not an official PyPI release. CI's dependency audit passes with the current pin. Replace it with a verified fixed official PyPI release once published. Re-check the advisory before release.
+
+## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidance and [SECURITY.md](SECURITY.md) for vulnerability reporting.
+
+## License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+
+## Source publication
+
+Application source publication and unrestricted public hosting are separate release decisions. This project is intended to be reviewed and published from a deliberately curated source snapshot. Do not publish deployment secrets, user data, private logs, or development history that is not part of the approved release.
