@@ -22,10 +22,12 @@ Do not include live API keys, passwords, personal data, or private conversation 
 
 ## Beta request limits and residual risks
 
-- Each allowed identity is limited to five chat turns per minute and 30 per UTC day within one running Python process.
-- The entire app process is additionally limited to 10 chat turns per minute and 100 per UTC day.
-- A turn can trigger two provider calls, or three when combined assessment is enabled. These request-count limits are not monetary spend caps.
-- Both per-user and overall counters are in memory. They reset when the process restarts and do not coordinate multiple processes or replicas. Keep the beta on one process and do not scale it until a durable external store is implemented.
+- Chat-turn reservations are stored transactionally in SQLite: five per user per minute and 30 per user per UTC day; global caps are 10 per minute and 100 per UTC day.
+- Provider-call reservations are tracked separately: per user, OpenAI 10/minute and 60/day, Gemini 5/minute and 30/day; global OpenAI 20/minute and 200/day, Gemini 10/minute and 100/day. A combined assessment uses an additional OpenAI reservation.
+- Production must set `AI_DUO_USAGE_DB` to a file on mounted durable storage. On Render, the app fails closed if this setting is absent. The database uses the stable Streamlit OAuth cookie secret as an HMAC key; raw email addresses are not stored. Keep that cookie secret stable while retaining the database.
+- Request events older than 48 hours are deleted. An identity hash is removed after 30 days of inactivity. The database contains usage metadata only, not prompts or responses.
+- SQLite supports one service instance and concurrent requests through database transactions; it is not a shared multi-replica database. Use a shared transactional store before scaling.
+- Request-count limits are not monetary spend caps. Token usage and model prices vary. Configure provider-side spending controls where available and monitor actual usage; do not rely on usage alerts as hard caps.
 - Provider credentials remain service-level credentials. Every approved beta user shares the configured provider quotas and billing account.
 - There is no persistent conversation database, export, account deletion workflow, or abuse-monitoring dashboard. Conversation history is held in Streamlit session state, but hosting and provider systems have their own data handling and retention practices.
 - This is a restricted beta, not an unrestricted public multi-user deployment.
