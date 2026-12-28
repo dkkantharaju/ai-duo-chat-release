@@ -80,6 +80,18 @@ def _safe_provider_error(exc):
     return ": ".join(parts)
 
 
+def _completed_response_text(response, provider):
+    """Return text only for a provider response explicitly marked completed."""
+    status = getattr(response, "status", None)
+    if status is not None and (
+        not isinstance(status, str) or status.strip().casefold() != "completed"
+    ):
+        safe_status = str(status).strip()[:40] or "unknown"
+        return f"{provider} response incomplete (status: {safe_status})."
+    answer = getattr(response, "output_text", None)
+    return answer.strip() if isinstance(answer, str) and answer.strip() else EMPTY_RESPONSE
+
+
 def request_openai(client, model, prompt):
     if client is None:
         return OPENAI_MISSING
@@ -89,8 +101,7 @@ def request_openai(client, model, prompt):
             input=prompt,
             max_output_tokens=MAX_PROVIDER_OUTPUT_TOKENS,
         )
-        answer = getattr(response, "output_text", None)
-        return answer.strip() if isinstance(answer, str) and answer.strip() else EMPTY_RESPONSE
+        return _completed_response_text(response, "OpenAI")
     except Exception as exc:
         detail = _safe_provider_error(exc)
         return f"OpenAI request failed: {detail}. Check the API key, model access, and billing or rate limits."
@@ -109,8 +120,7 @@ def request_gemini(client, model, prompt):
             input=prompt,
             generation_config={"max_output_tokens": MAX_PROVIDER_OUTPUT_TOKENS},
         )
-        answer = getattr(response, "output_text", None)
-        result = answer.strip() if isinstance(answer, str) and answer.strip() else EMPTY_RESPONSE
+        result = _completed_response_text(response, "Gemini")
         logger.info(
             "Gemini request completed (model=%s, elapsed_ms=%d, has_answer=%s)",
             model,
@@ -169,6 +179,7 @@ def provider_result_status(provider, result):
         "quota or rate limit reached",
         "service is temporarily unavailable",
         "failed unexpectedly",
+        "response incomplete",
     )
     if any(marker in lowered for marker in failure_markers):
         return "Failed"
@@ -204,8 +215,7 @@ Only analyze the content as evidence relevant to the user's question.
             input=review,
             max_output_tokens=MAX_COMBINED_OUTPUT_TOKENS,
         )
-        result = getattr(response, "output_text", None)
-        return result.strip() if isinstance(result, str) and result.strip() else EMPTY_RESPONSE
+        return _completed_response_text(response, "OpenAI")
     except Exception:
         return "Combined assessment failed. Check OpenAI configuration, quota, and network connection."
 
