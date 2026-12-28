@@ -96,6 +96,7 @@ def sign_out_and_clear():
     clear_session_provider_credentials()
     st.session_state.pop("history", None)
     st.session_state.pop("identity_email", None)
+    st.session_state.pop("admin_account_email", None)
     st.logout()
 
 
@@ -114,8 +115,8 @@ if not is_authorized_identity(
 current_email = current_email.strip().casefold()
 
 # ---------------- PERSISTENT USAGE CONTROLS ----------------
-# Production must mount durable storage and set AI_DUO_USAGE_DB to a path on
-# that mount. Never silently fall back to ephemeral container storage on Render.
+# Production must use mounted SQLite storage or a managed shared PostgreSQL
+# database. Never silently fall back to ephemeral container storage on Render.
 
 usage_db_path = os.environ.get("AI_DUO_USAGE_DB", "").strip()
 usage_database_url = os.environ.get("AI_DUO_USAGE_DATABASE_URL", "").strip()
@@ -284,6 +285,7 @@ if is_admin:
 if st.session_state.get("identity_email") != current_email:
     st.session_state.history = []
     clear_provider_credentials(st.session_state)
+    st.session_state.pop("admin_account_email", None)
     st.session_state.identity_email = current_email
 
 if st.sidebar.button("Sign out"):
