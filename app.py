@@ -133,6 +133,15 @@ except Exception:
     )
     st.stop()
 
+
+def reserve_provider_slot(provider):
+    """Fail closed if persistent usage storage is unavailable."""
+    try:
+        return usage_guard.reserve_provider_call(current_email, provider)
+    except Exception:
+        return False, "Persistent usage controls are unavailable. No provider request was sent."
+
+
 # A browser session can change Google accounts. Never carry one user's chat history
 # into another user's session.
 if st.session_state.get("identity_email") != current_email:
@@ -249,7 +258,11 @@ if prompt:
         st.stop()
 
     # Apply per-user and application-wide limits before any provider request.
-    allowed, limit_message = usage_guard.reserve_chat_turn(current_email)
+    try:
+        allowed, limit_message = usage_guard.reserve_chat_turn(current_email)
+    except Exception:
+        st.error("Persistent usage controls are unavailable. No provider requests were sent. Please try again later.")
+        st.stop()
     if not allowed:
         st.error(limit_message)
         st.stop()
@@ -301,7 +314,7 @@ Explain your reasoning clearly.
         def limited_openai_request():
             if openai_client is None:
                 return request_openai(None, openai_model, request)
-            allowed_call, message = usage_guard.reserve_provider_call(current_email, "openai")
+            allowed_call, message = reserve_provider_slot("openai")
             if not allowed_call:
                 return f"OpenAI request failed: beta provider-call limit reached. {message}"
             return request_openai(openai_client, openai_model, request)
@@ -309,7 +322,7 @@ Explain your reasoning clearly.
         def limited_gemini_request():
             if gemini_client is None:
                 return request_gemini(None, gemini_model, request)
-            allowed_call, message = usage_guard.reserve_provider_call(current_email, "gemini")
+            allowed_call, message = reserve_provider_slot("gemini")
             if not allowed_call:
                 return f"Gemini request failed: beta provider-call limit reached. {message}"
             return request_gemini(gemini_client, gemini_model, request)
