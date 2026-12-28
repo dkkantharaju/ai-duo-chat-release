@@ -754,3 +754,43 @@ def test_sqlite_admin_snapshot_rejects_invalid_windows(tmp_path):
         guard.admin_usage_snapshot(hours=0)
     with pytest.raises(ValueError):
         guard.admin_usage_snapshot(hours=24, top_n=0)
+
+
+def test_sqlite_usage_guard_aggregates_repeated_denials_per_user_per_minute(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "usage.sqlite3"
+    guard = SQLiteUsageGuard(
+        database,
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        user_turns_per_day=1,
+        clock=lambda: 1000,
+    )
+    assert guard.reserve_chat_turn("alice@example.com")[0]
+    for _ in range(4):
+        assert not guard.reserve_chat_turn("alice@example.com")[0]
+
+    snapshot = guard.admin_usage_snapshot()
+    assert snapshot["denied_attempts"] == 4
+    assert snapshot["denial_reasons"] == [{"reason": "user_daily_limit", "count": 4}]
+    with sqlite3.connect(database) as connection:
+        rows = connection.execute("SELECT COUNT(*) FROM usage_denials").fetchone()[0]
+        assert rows == 1
+        attempts = connection.execute("SELECT attempt_count FROM usage_denials").fetchone()[0]
+        assert attempts == 4
+
+
+def test_admin_snapshot_purges_expired_events_using_monotonic_clock(tmp_path):
+    clock = [1000]
+    guard = SQLiteUsageGuard(
+        tmp_path / "usage.sqlite3",
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        user_turns_per_day=1,
+        clock=lambda: clock[0],
+    )
+    assert guard.reserve_chat_turn("alice@example.com")[0]
+    assert not guard.reserve_chat_turn("alice@example.com")[0]
+    clock[0] = 1000 + 49 * 3600
+    snapshot = guard.admin_usage_snapshot(hours=24)
+    assert snapshot["chat_turns"] == 0
+    assert snapshot["denied_attempts"] == 0

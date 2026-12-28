@@ -527,7 +527,8 @@ class SQLiteUsageGuard:
                     event_type TEXT NOT NULL,
                     provider TEXT,
                     denial_code TEXT NOT NULL,
-                    created_at INTEGER NOT NULL
+                    created_at INTEGER NOT NULL,
+                    attempt_count INTEGER NOT NULL DEFAULT 1
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_usage_denials_created
@@ -545,6 +546,13 @@ class SQLiteUsageGuard:
                     VALUES ('last_seen_epoch', 0);
                 """
             )
+            denial_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(usage_denials)")
+            }
+            if "attempt_count" not in denial_columns:
+                connection.execute(
+                    "ALTER TABLE usage_denials ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 1"
+                )
         finally:
             connection.close()
 
@@ -629,14 +637,33 @@ class SQLiteUsageGuard:
             )
 
             def deny(reason_code, message):
-                connection.execute(
+                recent_denial = connection.execute(
                     """
-                    INSERT INTO usage_denials(
-                        user_hash, event_type, provider, denial_code, created_at
-                    ) VALUES (?, ?, ?, ?, ?)
+                    SELECT denial_id FROM usage_denials
+                    WHERE user_hash = ? AND event_type = ? AND provider IS ?
+                      AND denial_code = ? AND created_at >= ?
+                    ORDER BY denial_id DESC LIMIT 1
                     """,
-                    (user_hash, event_type, provider, reason_code, now),
-                )
+                    (user_hash, event_type, provider, reason_code, now - 60),
+                ).fetchone()
+                if recent_denial is not None:
+                    connection.execute(
+                        """
+                        UPDATE usage_denials
+                        SET attempt_count = attempt_count + 1, created_at = ?
+                        WHERE denial_id = ?
+                        """,
+                        (now, recent_denial[0]),
+                    )
+                else:
+                    connection.execute(
+                        """
+                        INSERT INTO usage_denials(
+                            user_hash, event_type, provider, denial_code, created_at
+                        ) VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (user_hash, event_type, provider, reason_code, now),
+                    )
                 connection.execute("COMMIT")
                 return self._denied(message)
 
@@ -777,10 +804,21 @@ class SQLiteUsageGuard:
         if not isinstance(top_n, int) or isinstance(top_n, bool) or not 1 <= top_n <= 50:
             raise ValueError("top_n must be an integer between 1 and 50.")
 
-        now = int(self.clock())
-        since = now - hours * 3600
         connection = self._connect()
         try:
+            connection.execute("BEGIN IMMEDIATE")
+            last_seen = connection.execute(
+                "SELECT meta_value FROM usage_meta WHERE meta_key = 'last_seen_epoch'"
+            ).fetchone()[0]
+            now = max(int(self.clock()), last_seen)
+            connection.execute(
+                "UPDATE usage_meta SET meta_value = ? WHERE meta_key = 'last_seen_epoch'",
+                (now,),
+            )
+            connection.execute("DELETE FROM usage_events WHERE created_at < ?", (now - 172800,))
+            connection.execute("DELETE FROM usage_denials WHERE created_at < ?", (now - 172800,))
+            connection.execute("COMMIT")
+            since = now - hours * 3600
             chat_turns = connection.execute(
                 "SELECT COUNT(*) FROM usage_events WHERE event_type = 'chat_turn' AND created_at >= ?",
                 (since,),
@@ -794,7 +832,7 @@ class SQLiteUsageGuard:
                 (since,),
             ).fetchone()[0]
             denied_attempts = connection.execute(
-                "SELECT COUNT(*) FROM usage_denials WHERE created_at >= ?",
+                "SELECT COALESCE(SUM(attempt_count), 0) FROM usage_denials WHERE created_at >= ?",
                 (since,),
             ).fetchone()[0]
             active_users = connection.execute(
@@ -811,7 +849,7 @@ class SQLiteUsageGuard:
                 {"reason": row[0], "count": row[1]}
                 for row in connection.execute(
                     """
-                    SELECT denial_code, COUNT(*) AS total
+                    SELECT denial_code, SUM(attempt_count) AS total
                     FROM usage_denials
                     WHERE created_at >= ?
                     GROUP BY denial_code
@@ -835,7 +873,7 @@ class SQLiteUsageGuard:
                         WHERE created_at >= ?
                         GROUP BY user_hash
                         UNION ALL
-                        SELECT user_hash, 0 AS accepted, COUNT(*) AS denied
+                        SELECT user_hash, 0 AS accepted, SUM(attempt_count) AS denied
                         FROM usage_denials
                         WHERE created_at >= ?
                         GROUP BY user_hash
@@ -853,11 +891,12 @@ class SQLiteUsageGuard:
                     "event_type": row[1],
                     "provider": row[2] or "",
                     "reason": row[3],
-                    "timestamp": row[4],
+                    "attempts_in_bucket": row[4],
+                    "timestamp": row[5],
                 }
                 for row in connection.execute(
                     """
-                    SELECT user_hash, event_type, provider, denial_code, created_at
+                    SELECT user_hash, event_type, provider, denial_code, attempt_count, created_at
                     FROM usage_denials
                     WHERE created_at >= ?
                     ORDER BY created_at DESC, denial_id DESC
