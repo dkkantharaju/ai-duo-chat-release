@@ -6,7 +6,7 @@ from openai import OpenAI
 from google import genai
 from google.genai import types
 
-from duo_core import request_openai, request_gemini, combined_assessment, reserve_chat_turn, build_previous_context, provider_result_status, is_authorized_identity
+from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity
 
 # ---------------- PAGE SETTINGS ----------------
 
@@ -99,6 +99,37 @@ if not is_authorized_identity(
     st.stop()
 
 current_email = current_email.strip().casefold()
+
+# ---------------- PERSISTENT USAGE CONTROLS ----------------
+# Production must mount durable storage and set AI_DUO_USAGE_DB to a path on
+# that mount. Never silently fall back to ephemeral container storage on Render.
+
+usage_db_path = os.environ.get("AI_DUO_USAGE_DB", "").strip()
+is_render = any(
+    os.environ.get(name)
+    for name in ("RENDER_SERVICE_ID", "RENDER_EXTERNAL_URL", "RENDER_INSTANCE_ID")
+)
+if is_render and not usage_db_path:
+    st.error(
+        "AI Duo Chat beta is disabled because AI_DUO_USAGE_DB is not configured. "
+        "Mount durable storage and point this setting to the SQLite database file."
+    )
+    st.stop()
+
+if not usage_db_path:
+    usage_db_path = os.path.join(os.getcwd(), ".data", "usage.sqlite3")
+
+try:
+    usage_guard = SQLiteUsageGuard(
+        usage_db_path,
+        identity_secret=auth_config["cookie_secret"],
+    )
+except Exception:
+    st.error(
+        "Persistent usage controls could not be initialized. Beta access is disabled. "
+        "Check AI_DUO_USAGE_DB, durable storage permissions, and the stable OAuth cookie secret."
+    )
+    st.stop()
 
 # A browser session can change Google accounts. Never carry one user's chat history
 # into another user's session.
@@ -216,7 +247,7 @@ if prompt:
         st.stop()
 
     # Apply per-user and application-wide limits before any provider request.
-    allowed, limit_message = reserve_chat_turn(current_email)
+    allowed, limit_message = usage_guard.reserve_chat_turn(current_email)
     if not allowed:
         st.error(limit_message)
         st.stop()
@@ -265,9 +296,21 @@ Explain your reasoning clearly.
             gemini_output = st.empty()
 
         executor = ThreadPoolExecutor(max_workers=2)
+        def limited_openai_request():
+            allowed_call, message = usage_guard.reserve_provider_call(current_email, "openai")
+            if not allowed_call:
+                return f"OpenAI request failed: beta provider-call limit reached. {message}"
+            return request_openai(openai_client, openai_model, request)
+
+        def limited_gemini_request():
+            allowed_call, message = usage_guard.reserve_provider_call(current_email, "gemini")
+            if not allowed_call:
+                return f"Gemini request failed: beta provider-call limit reached. {message}"
+            return request_gemini(gemini_client, gemini_model, request)
+
         futures = {
-            "openai": executor.submit(request_openai, openai_client, openai_model, request),
-            "gemini": executor.submit(request_gemini, gemini_client, gemini_model, request),
+            "openai": executor.submit(limited_openai_request),
+            "gemini": executor.submit(limited_gemini_request),
         }
         status_widgets = {"openai": openai_status, "gemini": gemini_status}
         output_widgets = {"openai": openai_output, "gemini": gemini_output}
@@ -316,6 +359,23 @@ Explain your reasoning clearly.
         if combine:
             st.divider()
             st.markdown("### Combined assessment")
-            combined = combined_assessment(openai_client, openai_model, prompt, current["openai"], current["gemini"])
+            openai_ready = provider_result_status("OpenAI", current["openai"]) == "Completed"
+            gemini_ready = provider_result_status("Gemini", current["gemini"]) == "Completed"
+
+            if openai_client is not None and openai_ready and gemini_ready:
+                allowed_call, message = usage_guard.reserve_provider_call(current_email, "openai")
+                if allowed_call:
+                    combined = combined_assessment(
+                        openai_client, openai_model, prompt,
+                        current["openai"], current["gemini"]
+                    )
+                else:
+                    combined = f"Combined assessment skipped because the OpenAI beta provider-call limit was reached. {message}"
+            else:
+                combined = combined_assessment(
+                    openai_client, openai_model, prompt,
+                    current["openai"], current["gemini"]
+                )
+
             current["combined"] = combined
             st.write(combined)
