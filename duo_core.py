@@ -56,6 +56,22 @@ def clear_provider_credentials(session_state):
         session_state.pop(field, None)
 
 
+def delete_user_data_and_clear_session(usage_guard, user_email, session_state):
+    """Delete persisted usage metadata, then clear current session data."""
+    if session_state is None or not hasattr(session_state, "pop"):
+        return False
+    try:
+        usage_guard.delete_user_data(user_email)
+    except Exception:
+        clear_provider_credentials(session_state)
+        return False
+
+    clear_provider_credentials(session_state)
+    session_state.pop("history", None)
+    session_state.pop("identity_email", None)
+    return True
+
+
 def _usable_answer(value, provider):
     """Accept only provider results that the UI classifies as completed.
 

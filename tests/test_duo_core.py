@@ -592,3 +592,54 @@ def test_sqlite_usage_guard_delete_user_data_is_safe_for_blank_identity(tmp_path
     )
     assert guard.delete_user_data("") == 0
     assert guard.delete_user_data(None) == 0
+
+
+def test_delete_user_data_and_clear_session_clears_keys_and_history():
+    from duo_core import delete_user_data_and_clear_session
+
+    class Guard:
+        def __init__(self):
+            self.deleted = []
+
+        def delete_user_data(self, email):
+            self.deleted.append(email)
+
+    guard = Guard()
+    state = {
+        "openai_api_key_input": "openai-secret",
+        "gemini_api_key_input": "gemini-secret",
+        "history": [{"question": "private"}],
+        "identity_email": "alice@example.com",
+        "keep": "unrelated",
+    }
+
+    assert delete_user_data_and_clear_session(guard, "alice@example.com", state)
+    assert guard.deleted == ["alice@example.com"]
+    assert "openai_api_key_input" not in state
+    assert "gemini_api_key_input" not in state
+    assert "history" not in state
+    assert "identity_email" not in state
+    assert state["keep"] == "unrelated"
+
+
+def test_delete_user_data_failure_clears_keys_without_claiming_success():
+    from duo_core import delete_user_data_and_clear_session
+
+    class BrokenGuard:
+        def delete_user_data(self, email):
+            raise OSError("database unavailable")
+
+    state = {
+        "openai_api_key_input": "openai-secret",
+        "gemini_api_key_input": "gemini-secret",
+        "history": [{"question": "retained until deletion succeeds"}],
+        "identity_email": "alice@example.com",
+    }
+
+    assert not delete_user_data_and_clear_session(
+        BrokenGuard(), "alice@example.com", state
+    )
+    assert "openai_api_key_input" not in state
+    assert "gemini_api_key_input" not in state
+    assert state["history"] == [{"question": "retained until deletion succeeds"}]
+    assert state["identity_email"] == "alice@example.com"

@@ -6,7 +6,7 @@ from openai import OpenAI
 from google import genai
 from google.genai import types
 
-from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, reserve_provider_call_safely, clear_provider_credentials
+from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, reserve_provider_call_safely, clear_provider_credentials, delete_user_data_and_clear_session
 
 # ---------------- PAGE SETTINGS ----------------
 
@@ -148,6 +148,24 @@ except Exception:
     st.stop()
 
 
+if st.session_state.pop("data_deletion_complete", False):
+    st.success("Your AI Duo Chat usage record was deleted and this session has been signed out.")
+    st.logout()
+    st.stop()
+if st.session_state.pop("data_deletion_error", False):
+    st.error(
+        "Your usage record could not be deleted. Session API keys were cleared; please retry or contact the maintainer."
+    )
+
+
+def delete_my_app_data(user_email, guard):
+    """Run deletion in a Streamlit callback before session widgets are rebuilt."""
+    deleted = delete_user_data_and_clear_session(
+        guard, user_email, st.session_state
+    )
+    st.session_state["data_deletion_complete" if deleted else "data_deletion_error"] = True
+
+
 def reserve_provider_slot(provider):
     """Fail closed if persistent usage storage is unavailable."""
     return reserve_provider_call_safely(usage_guard, current_email, provider)
@@ -200,21 +218,12 @@ with st.sidebar:
         confirm_data_deletion = st.checkbox(
             "I understand this deletes my AI Duo Chat usage record and current session data."
         )
-        if st.button(
+        st.button(
             "Delete my AI Duo Chat data and sign out",
             disabled=not confirm_data_deletion,
-        ):
-            try:
-                usage_guard.delete_user_data(current_email)
-            except Exception:
-                clear_session_provider_credentials()
-                st.error(
-                    "Your usage record could not be deleted. Session API keys were cleared; please try again or contact the maintainer."
-                )
-            else:
-                st.success("Your AI Duo Chat usage record was deleted and this session will be signed out.")
-                sign_out_and_clear()
-                st.stop()
+            on_click=delete_my_app_data,
+            args=(current_email, usage_guard),
+        )
 
     st.caption(
         "Your question and recent context are sent to both configured providers. If combined assessment is enabled, both responses are also sent to OpenAI. Do not enter passwords or other secrets in chat."
