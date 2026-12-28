@@ -1,7 +1,5 @@
 from types import SimpleNamespace
 
-import pytest
-
 from duo_core import (
     EMPTY_RESPONSE,
     InMemoryUsageGuard,
@@ -136,9 +134,13 @@ def test_per_user_usage_guard():
         clock=lambda: 1000,
     )
 
+    # Email matching is case-insensitive and reuses the same user guard.
     assert guard.reserve("user@example.com")[0]
     assert guard.reserve("USER@example.com")[0]
-    assert not guard.reserve("another@example.com")[0]
+
+    # A second distinct user is allowed; a third exceeds max_users=2.
+    assert guard.reserve("another@example.com")[0]
+    assert not guard.reserve("third@example.com")[0]
 
 
 def test_combined_assessment_without_client():
