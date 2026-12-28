@@ -11,6 +11,8 @@ from duo_core import (
     request_gemini,
     request_openai,
     SQLiteUsageGuard,
+    MAX_PROVIDER_OUTPUT_TOKENS,
+    MAX_COMBINED_OUTPUT_TOKENS,
 )
 
 
@@ -83,25 +85,27 @@ def test_provider_result_status():
 
 
 def test_request_openai():
-    client = SimpleNamespace(
-        responses=SimpleNamespace(
-            create=lambda **kwargs: SimpleNamespace(
-                output_text="  OpenAI answer  "
-            )
-        )
-    )
+    calls = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(output_text="  OpenAI answer  ")
+
+    client = SimpleNamespace(responses=SimpleNamespace(create=create))
     assert request_openai(client, "model", "question") == "OpenAI answer"
+    assert calls[0]["max_output_tokens"] == MAX_PROVIDER_OUTPUT_TOKENS
 
 
 def test_request_gemini():
-    client = SimpleNamespace(
-        interactions=SimpleNamespace(
-            create=lambda **kwargs: SimpleNamespace(
-                output_text="  Gemini answer  "
-            )
-        )
-    )
+    calls = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(output_text="  Gemini answer  ")
+
+    client = SimpleNamespace(interactions=SimpleNamespace(create=create))
     assert request_gemini(client, "model", "question") == "Gemini answer"
+    assert calls[0]["generation_config"]["max_output_tokens"] == MAX_PROVIDER_OUTPUT_TOKENS
 
 
 def test_missing_provider_clients():
@@ -260,6 +264,7 @@ def test_combined_assessment_calls_openai_once_for_two_completed_answers():
     assert "Original question" in calls[0]["input"]
     assert "Completed OpenAI answer" in calls[0]["input"]
     assert "Completed Gemini answer" in calls[0]["input"]
+    assert calls[0]["max_output_tokens"] == MAX_COMBINED_OUTPUT_TOKENS
 
 
 def test_usage_guard_does_not_reopen_minute_window_after_clock_rollback():
