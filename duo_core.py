@@ -377,7 +377,8 @@ class SQLiteUsageGuard:
                 """
                 CREATE TABLE IF NOT EXISTS usage_users (
                     user_hash TEXT PRIMARY KEY,
-                    created_at INTEGER NOT NULL
+                    created_at INTEGER NOT NULL,
+                    last_seen_at INTEGER NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS usage_events (
@@ -477,6 +478,20 @@ class SQLiteUsageGuard:
                 "DELETE FROM usage_events WHERE created_at < ?",
                 (now - 172800,),
             )
+            inactive_before = now - 30 * 86400
+            connection.execute(
+                """
+                DELETE FROM usage_events
+                WHERE user_hash IN (
+                    SELECT user_hash FROM usage_users WHERE last_seen_at < ?
+                )
+                """,
+                (inactive_before,),
+            )
+            connection.execute(
+                "DELETE FROM usage_users WHERE last_seen_at < ?",
+                (inactive_before,),
+            )
 
             user_exists = connection.execute(
                 "SELECT 1 FROM usage_users WHERE user_hash = ?",
@@ -488,7 +503,8 @@ class SQLiteUsageGuard:
                     connection.execute("ROLLBACK")
                     return self._denied("Reserve a chat turn before reserving a provider call.")
                 user_count = connection.execute(
-                    "SELECT COUNT(*) FROM usage_users"
+                    "SELECT COUNT(*) FROM usage_users WHERE last_seen_at >= ?",
+                    (inactive_before,),
                 ).fetchone()[0]
                 if user_count >= self.max_users:
                     connection.execute("ROLLBACK")
@@ -564,8 +580,17 @@ class SQLiteUsageGuard:
 
             if not user_exists:
                 connection.execute(
-                    "INSERT INTO usage_users(user_hash, created_at) VALUES (?, ?)",
-                    (user_hash, now),
+                    """
+                    INSERT INTO usage_users(user_hash, created_at, last_seen_at)
+                    VALUES (?, ?, ?)
+                    """,
+                    (user_hash, now, now),
+                )
+
+            if user_exists:
+                connection.execute(
+                    "UPDATE usage_users SET last_seen_at = ? WHERE user_hash = ?",
+                    (now, user_hash),
                 )
 
             connection.execute(
