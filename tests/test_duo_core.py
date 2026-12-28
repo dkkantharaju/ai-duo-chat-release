@@ -468,3 +468,50 @@ def test_sqlite_usage_guard_rejects_unknown_provider(tmp_path):
     )
     assert not allowed
     assert "unsupported" in message.lower()
+
+
+def test_request_openai_rejects_incomplete_capped_response():
+    client = SimpleNamespace(
+        responses=SimpleNamespace(
+            create=lambda **kwargs: SimpleNamespace(
+                status="incomplete",
+                output_text="A partial answer that must not be treated as complete.",
+            )
+        )
+    )
+    result = request_openai(client, "model", "question")
+    assert "response incomplete" in result.lower()
+    assert provider_result_status("OpenAI", result) == "Failed"
+
+
+def test_request_gemini_rejects_incomplete_capped_response():
+    client = SimpleNamespace(
+        interactions=SimpleNamespace(
+            create=lambda **kwargs: SimpleNamespace(
+                status="incomplete",
+                output_text="A partial answer that must not be treated as complete.",
+            )
+        )
+    )
+    result = request_gemini(client, "model", "question")
+    assert "response incomplete" in result.lower()
+    assert provider_result_status("Gemini", result) == "Failed"
+
+
+def test_combined_assessment_skips_incomplete_response_status():
+    client_calls = []
+
+    def create(**kwargs):
+        client_calls.append(kwargs)
+        return SimpleNamespace(status="completed", output_text="Not expected")
+
+    client = SimpleNamespace(responses=SimpleNamespace(create=create))
+    result = combined_assessment(
+        client,
+        "model",
+        "Question",
+        "OpenAI response incomplete (status: incomplete).",
+        "A completed Gemini answer",
+    )
+    assert "skipped" in result.lower()
+    assert client_calls == []
