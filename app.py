@@ -88,9 +88,14 @@ email_verified = get_claim("email_verified", False)
 token_expiry = get_claim("exp")
 
 
+def clear_session_provider_credentials():
+    """Clear user-supplied API keys from this signed-in session."""
+    clear_provider_credentials(st.session_state)
+
+
 def sign_out_and_clear():
     """Clear user-owned API keys and session data before ending sign-in."""
-    clear_provider_credentials(st.session_state)
+    clear_session_provider_credentials()
     st.session_state.pop("history", None)
     st.session_state.pop("identity_email", None)
     st.logout()
@@ -186,9 +191,30 @@ with st.sidebar:
     )
     st.button(
         "Clear API keys",
-        on_click=clear_provider_credentials,
-        args=(st.session_state,),
+        on_click=clear_session_provider_credentials,
     )
+    with st.expander("Privacy and data"):
+        st.caption(
+            "AI Duo Chat keeps recent conversation and API keys in your active session only. It stores a keyed usage record for rate limiting. Deleting app data removes that usage record and its events, clears this session, and signs you out. It does not revoke API keys at OpenAI or Google."
+        )
+        confirm_data_deletion = st.checkbox(
+            "I understand this deletes my AI Duo Chat usage record and current session data."
+        )
+        if st.button(
+            "Delete my AI Duo Chat data and sign out",
+            disabled=not confirm_data_deletion,
+        ):
+            try:
+                usage_guard.delete_user_data(current_email)
+            except Exception:
+                clear_session_provider_credentials()
+                st.error(
+                    "Your usage record could not be deleted. Session API keys were cleared; please try again or contact the maintainer."
+                )
+            else:
+                st.success("Your AI Duo Chat usage record was deleted and this session will be signed out.")
+                sign_out_and_clear()
+                st.stop()
 
     st.caption(
         "Your question and recent context are sent to both configured providers. If combined assessment is enabled, both responses are also sent to OpenAI. Do not enter passwords or other secrets in chat."

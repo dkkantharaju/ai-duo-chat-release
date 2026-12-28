@@ -546,3 +546,49 @@ def test_reserve_provider_call_safely_fails_closed_on_storage_error():
     assert not allowed
     assert "no provider request was sent" in message.lower()
     assert "database unavailable" not in message.lower()
+
+
+def test_sqlite_usage_guard_deletes_user_data_transactionally(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "usage.sqlite3"
+    guard = SQLiteUsageGuard(
+        database,
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        clock=lambda: 1000,
+    )
+    assert guard.reserve_chat_turn("alice@example.com")[0]
+    assert guard.reserve_provider_call("alice@example.com", "openai")[0]
+    assert guard.reserve_chat_turn("bob@example.com")[0]
+
+    deleted_events = guard.delete_user_data("alice@example.com")
+
+    assert deleted_events == 2
+    with sqlite3.connect(database) as connection:
+        alice_hash = guard._user_hash("alice@example.com")
+        bob_hash = guard._user_hash("bob@example.com")
+        assert connection.execute(
+            "SELECT COUNT(*) FROM usage_events WHERE user_hash = ?",
+            (alice_hash,),
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT COUNT(*) FROM usage_users WHERE user_hash = ?",
+            (alice_hash,),
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT COUNT(*) FROM usage_users WHERE user_hash = ?",
+            (bob_hash,),
+        ).fetchone()[0] == 1
+
+    # Deletion removes that user's counters so a fresh session can start cleanly.
+    assert guard.reserve_chat_turn("alice@example.com")[0]
+
+
+def test_sqlite_usage_guard_delete_user_data_is_safe_for_blank_identity(tmp_path):
+    guard = SQLiteUsageGuard(
+        tmp_path / "usage.sqlite3",
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        clock=lambda: 1000,
+    )
+    assert guard.delete_user_data("") == 0
+    assert guard.delete_user_data(None) == 0

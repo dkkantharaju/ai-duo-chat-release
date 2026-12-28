@@ -21,6 +21,7 @@ Do not include live API keys, passwords, personal data, or private conversation 
 - Google OAuth client secret, Streamlit cookie secret, and allowlist belong in the Render secret file. Provider API keys are supplied by each user through password-type controls; do not configure shared provider keys as service environment variables.
 - User-supplied provider keys exist in active Streamlit session memory only. The application does not write them to the usage database, conversation history, or files, and its own logging does not intentionally log key values. Keys pass through the application server to the provider; the hosting operator could access them while a session is active. Users must trust the operator and revoke keys if they suspect exposure.
 - Provider API keys are cleared when the user signs out, when the Google identity changes, or when Clear API keys is selected.
+- The Privacy and data action transactionally deletes the user's HMAC-keyed usage profile and associated usage events, clears the current session keys/history, and signs the user out. It does not revoke provider-issued API keys or delete provider-side records or hosting logs; users must revoke API keys in their provider consoles if they suspect compromise.
 
 ## Beta request limits and residual risks
 
@@ -31,7 +32,7 @@ Do not include live API keys, passwords, personal data, or private conversation 
 - SQLite supports one service instance and concurrent requests through database transactions; it is not a shared multi-replica database. Use a shared transactional store before scaling.
 - Request-count limits are not monetary spend caps. Token usage and model prices vary. Configure provider-side spending controls where available and monitor actual usage; do not rely on usage alerts as hard caps.
 - Each user's OpenAI and Gemini calls authenticate with that user's own key and are billed to the account associated with that key. Provider quotas and billing are not shared through service-level credentials.
-- There is no persistent conversation database, export, account deletion workflow, or abuse-monitoring dashboard. Conversation history is held in Streamlit session state, but hosting and provider systems have their own data handling and retention practices.
+- There is no persistent conversation database, export, federated Google-account deactivation, or abuse-monitoring dashboard. Users can delete their app-side HMAC-keyed usage profile/events and active session, but Google identity management and provider-side data retention remain outside this application. Conversation history is held in Streamlit session state; hosting and provider systems have their own data handling and retention practices.
 - This is a restricted beta, not an unrestricted public multi-user deployment.
 
 ## Provider calls and data handling
@@ -44,4 +45,4 @@ Do not include live API keys, passwords, personal data, or private conversation 
 
 ## Public deployment warning
 
-Do not open the hosted application to unrestricted registration or use until durable per-user rate limiting, abuse monitoring, an account-management process, and a documented data-retention/deletion policy exist. The current allowlisted beta is intentionally limited to a small trusted group.
+Do not open the hosted application to unrestricted registration or use until durable per-user rate limiting is operational on shared infrastructure, abuse monitoring, a documented account-support process, and verified hosting/provider data-retention controls exist. The current allowlisted beta is intentionally limited to a small trusted group.

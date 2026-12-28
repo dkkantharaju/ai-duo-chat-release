@@ -675,3 +675,35 @@ class SQLiteUsageGuard:
         if not isinstance(provider, str):
             return self._denied("Unsupported provider.")
         return self._reserve(user_email, "provider_call", provider.strip().casefold())
+
+    def delete_user_data(self, user_email):
+        """Delete one identity's HMAC-keyed usage profile and all associated events."""
+        user_hash = self._user_hash(user_email)
+        if user_hash is None:
+            return 0
+
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            event_count = connection.execute(
+                "SELECT COUNT(*) FROM usage_events WHERE user_hash = ?",
+                (user_hash,),
+            ).fetchone()[0]
+            connection.execute(
+                "DELETE FROM usage_events WHERE user_hash = ?",
+                (user_hash,),
+            )
+            connection.execute(
+                "DELETE FROM usage_users WHERE user_hash = ?",
+                (user_hash,),
+            )
+            connection.execute("COMMIT")
+            return event_count
+        except Exception:
+            try:
+                connection.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+        finally:
+            connection.close()
