@@ -297,12 +297,16 @@ Explain your reasoning clearly.
 
         executor = ThreadPoolExecutor(max_workers=2)
         def limited_openai_request():
+            if openai_client is None:
+                return request_openai(None, openai_model, request)
             allowed_call, message = usage_guard.reserve_provider_call(current_email, "openai")
             if not allowed_call:
                 return f"OpenAI request failed: beta provider-call limit reached. {message}"
             return request_openai(openai_client, openai_model, request)
 
         def limited_gemini_request():
+            if gemini_client is None:
+                return request_gemini(None, gemini_model, request)
             allowed_call, message = usage_guard.reserve_provider_call(current_email, "gemini")
             if not allowed_call:
                 return f"Gemini request failed: beta provider-call limit reached. {message}"
