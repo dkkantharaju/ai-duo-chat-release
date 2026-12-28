@@ -63,7 +63,7 @@ The hosted app is designed to be reachable by URL but usable only by approved Go
 
 1. Create a Google OAuth client for a Web application.
 2. Register `https://ai-duo-chat.onrender.com/oauth2callback` as an authorized redirect URI.
-3. Add a Render Secret File named `secrets.toml` containing the `ALLOWED_EMAILS` array and the `[auth]` settings shown above, using the real OAuth client values and a strong random cookie secret.
+3. Add a Render Secret File named `secrets.toml` containing `ALLOWED_EMAILS`, `ADMIN_EMAILS`, `ACCESS_MODE = "invite_only"`, and the `[auth]` settings shown above, using the real OAuth client values and a strong random cookie secret. `ADMIN_EMAILS` is mandatory even while access remains invite-only.
 4. Set the Render start command to `bash render_start.sh`. The script copies the secret file from Render's secret-file mount into Streamlit's ignored `.streamlit/secrets.toml` path at startup.
 5. Do not configure shared `OPENAI_API_KEY` or `GEMINI_API_KEY` service environment variables. Each signed-in user enters their own provider key in the app; usage is billed to that user's provider account.
 6. For the single-instance SQLite deployment, attach durable storage to the Render service, mounted at `/var/data`, and set `AI_DUO_USAGE_DB=/var/data/usage.sqlite3`. Never place the SQLite database on the ephemeral container filesystem.
