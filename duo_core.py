@@ -186,6 +186,14 @@ def provider_result_status(provider, result):
     return "Completed"
 
 
+def reserve_provider_call_safely(usage_guard, user_email, provider):
+    """Reserve a provider call and fail closed if persistent storage is unavailable."""
+    try:
+        return usage_guard.reserve_provider_call(user_email, provider)
+    except Exception:
+        return False, "Persistent usage controls are unavailable. No provider request was sent."
+
+
 def combined_assessment(client, model, question, answer_openai, answer_gemini):
     if client is None:
         return "Combined assessment skipped because OpenAI is not configured."
