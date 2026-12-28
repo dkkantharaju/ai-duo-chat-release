@@ -513,6 +513,11 @@ class SQLiteUsageGuard:
                     last_seen_at INTEGER NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS usage_user_blocks (
+                    user_hash TEXT PRIMARY KEY,
+                    blocked_at INTEGER NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS usage_events (
                     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     user_hash TEXT NOT NULL,
@@ -682,6 +687,16 @@ class SQLiteUsageGuard:
                     )
                 connection.execute("COMMIT")
                 return self._denied(message)
+
+            is_blocked = connection.execute(
+                "SELECT 1 FROM usage_user_blocks WHERE user_hash = ?",
+                (user_hash,),
+            ).fetchone() is not None
+            if is_blocked:
+                return deny(
+                    "account_suspended",
+                    "This account is suspended. Contact the application administrator.",
+                )
 
             user_exists = connection.execute(
                 "SELECT 1 FROM usage_users WHERE user_hash = ?",
@@ -937,6 +952,57 @@ class SQLiteUsageGuard:
                 "top_users": top_users,
                 "recent_denials": recent_denials,
             }
+        finally:
+            connection.close()
+
+    def is_user_suspended(self, user_email):
+        """Return whether an identity's HMAC-keyed account block is active."""
+        user_hash = self._user_hash(user_email)
+        if user_hash is None:
+            return False
+        connection = self._connect()
+        try:
+            return connection.execute(
+                "SELECT 1 FROM usage_user_blocks WHERE user_hash = ?",
+                (user_hash,),
+            ).fetchone() is not None
+        finally:
+            connection.close()
+
+    def set_user_suspended(self, user_email, suspended):
+        """Suspend or restore an identity without storing its email address."""
+        if not isinstance(suspended, bool):
+            raise ValueError("suspended must be a boolean.")
+        user_hash = self._user_hash(user_email)
+        if user_hash is None:
+            raise ValueError("A valid account identity is required.")
+
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            if suspended:
+                connection.execute(
+                    """
+                    INSERT INTO usage_user_blocks(user_hash, blocked_at)
+                    VALUES (?, ?)
+                    ON CONFLICT(user_hash) DO UPDATE SET
+                        blocked_at = excluded.blocked_at
+                    """,
+                    (user_hash, int(self.clock())),
+                )
+            else:
+                connection.execute(
+                    "DELETE FROM usage_user_blocks WHERE user_hash = ?",
+                    (user_hash,),
+                )
+            connection.execute("COMMIT")
+            return suspended
+        except Exception:
+            try:
+                connection.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
         finally:
             connection.close()
 
