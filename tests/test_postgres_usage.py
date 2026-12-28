@@ -42,7 +42,7 @@ def test_postgres_usage_guard_serializes_concurrent_reservations_and_deletes_dat
     assert all("@" not in row["user_id"] for row in snapshot["top_users"])
 
     deleted = guard.delete_user_data(email)
-    assert deleted >= 12
+    assert deleted == 6  # five accepted events plus one aggregated denial row
     after_delete = guard.admin_usage_snapshot(hours=1, top_n=10)
     assert all(
         row["user_id"] != guard._user_hash(email)[:10]
