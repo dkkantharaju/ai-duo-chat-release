@@ -107,7 +107,7 @@ current_email = current_email.strip().casefold()
 usage_db_path = os.environ.get("AI_DUO_USAGE_DB", "").strip()
 is_render = any(
     os.environ.get(name)
-    for name in ("RENDER_SERVICE_ID", "RENDER_EXTERNAL_URL", "RENDER_INSTANCE_ID")
+    for name in ("RENDER", "RENDER_SERVICE_ID", "RENDER_EXTERNAL_URL", "RENDER_INSTANCE_ID")
 )
 if is_render and not usage_db_path:
     st.error(
