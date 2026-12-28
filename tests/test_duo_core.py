@@ -155,3 +155,157 @@ def test_combined_assessment_rejects_unusable_answers():
         None, "model", "question", EMPTY_RESPONSE, "answer"
     )
     assert "skipped" in result.lower()
+
+
+
+def test_authorized_identity_normalizes_email_case_and_whitespace():
+    assert is_authorized_identity(
+        "  User@Example.com ",
+        True,
+        2000,
+        ["user@example.com"],
+        now=1000,
+    )
+
+
+def test_authorized_identity_rejects_missing_or_invalid_claims():
+    invalid_claims = [
+        ("user@example.com", False, 2000, ["user@example.com"]),
+        ("user@example.com", True, None, ["user@example.com"]),
+        ("user@example.com", True, True, ["user@example.com"]),
+        ("", True, 2000, ["user@example.com"]),
+        ("user@example.com", True, 2000, None),
+        ("user@example.com", True, 2000, []),
+    ]
+    for email, verified, expiry, allowlist in invalid_claims:
+        assert not is_authorized_identity(
+            email, verified, expiry, allowlist, now=1000
+        )
+
+
+def test_provider_result_status_marks_timeouts_as_timed_out():
+    assert provider_result_status(
+        "OpenAI", "ChatGPT request timed out after 75 seconds."
+    ) == "Timed out"
+    assert provider_result_status(
+        "Gemini", "Gemini request timed out after one API attempt."
+    ) == "Timed out"
+
+
+def test_combined_assessment_skips_timeouts_and_provider_failures():
+    rejected_answers = [
+        (
+            "ChatGPT request timed out after 75 seconds.",
+            "A valid Gemini answer",
+        ),
+        (
+            "A valid OpenAI answer",
+            "Gemini request timed out after one API attempt.",
+        ),
+        (
+            "OpenAI request failed: connection error.",
+            "A valid Gemini answer",
+        ),
+        (
+            "A valid OpenAI answer",
+            "Gemini quota or rate limit reached (HTTP 429).",
+        ),
+        (
+            "A valid OpenAI answer",
+            "Gemini API key is missing.",
+        ),
+        (
+            EMPTY_RESPONSE,
+            "A valid Gemini answer",
+        ),
+    ]
+
+    for answer_openai, answer_gemini in rejected_answers:
+        calls = []
+
+        def create(**kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(output_text="Should not be called")
+
+        client = SimpleNamespace(
+            responses=SimpleNamespace(create=create)
+        )
+        result = combined_assessment(
+            client, "model", "question", answer_openai, answer_gemini
+        )
+
+        assert "skipped" in result.lower()
+        assert calls == []
+
+
+def test_combined_assessment_calls_openai_once_for_two_completed_answers():
+    calls = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(output_text="  Balanced summary  ")
+
+    client = SimpleNamespace(responses=SimpleNamespace(create=create))
+    result = combined_assessment(
+        client,
+        "model",
+        "Original question",
+        "Completed OpenAI answer",
+        "Completed Gemini answer",
+    )
+
+    assert result == "Balanced summary"
+    assert len(calls) == 1
+    assert "Original question" in calls[0]["input"]
+    assert "Completed OpenAI answer" in calls[0]["input"]
+    assert "Completed Gemini answer" in calls[0]["input"]
+
+
+def test_usage_guard_does_not_reopen_minute_window_after_clock_rollback():
+    clock = [1000]
+    guard = InMemoryUsageGuard(
+        max_turns_per_minute=1,
+        max_turns_per_day=3,
+        clock=lambda: clock[0],
+    )
+
+    assert guard.reserve_chat_turn()[0]
+    clock[0] = 900
+    assert not guard.reserve_chat_turn()[0]
+    clock[0] = 1060
+    assert guard.reserve_chat_turn()[0]
+
+
+def test_usage_guard_resets_daily_limit_at_utc_day_boundary():
+    clock = [86399]
+    guard = InMemoryUsageGuard(
+        max_turns_per_minute=5,
+        max_turns_per_day=1,
+        clock=lambda: clock[0],
+    )
+
+    assert guard.reserve_chat_turn()[0]
+    assert not guard.reserve_chat_turn()[0]
+    clock[0] = 86400
+    assert guard.reserve_chat_turn()[0]
+
+
+def test_usage_guard_rejects_non_positive_limits():
+    for kwargs in (
+        {"max_turns_per_minute": 0, "max_turns_per_day": 1},
+        {"max_turns_per_minute": 1, "max_turns_per_day": 0},
+    ):
+        try:
+            InMemoryUsageGuard(**kwargs)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Expected invalid usage limits to be rejected")
+
+
+def test_per_user_guard_rejects_blank_identity():
+    guard = PerUserUsageGuard(clock=lambda: 1000)
+    assert not guard.reserve("")[0]
+    assert not guard.reserve("   ")[0]
+    assert not guard.reserve(None)[0]
+    assert guard._guards == {}
