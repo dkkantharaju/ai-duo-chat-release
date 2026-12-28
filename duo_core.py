@@ -278,3 +278,321 @@ def reserve_chat_turn(user_email=None):
     return _USAGE_GUARD.reserve_chat_turn()
 
 
+
+
+
+class SQLiteUsageGuard:
+    """Persistent, process-safe request-count controls for a single app instance.
+
+    Mount the database directory on durable storage in production. SQLite is
+    suitable for one service instance; use a shared transactional database
+    before running multiple replicas.
+    """
+
+    DEFAULT_PROVIDER_LIMITS = {
+        # (per-user per-minute, per-user per-UTC-day,
+        #  global per-minute, global per-UTC-day)
+        "openai": (10, 60, 20, 200),
+        "gemini": (5, 30, 10, 100),
+    }
+
+    def __init__(
+        self,
+        db_path,
+        identity_secret,
+        *,
+        max_users=50,
+        user_turns_per_minute=5,
+        user_turns_per_day=30,
+        global_turns_per_minute=10,
+        global_turns_per_day=100,
+        provider_limits=None,
+        clock=time.time,
+    ):
+        import os
+        if not isinstance(db_path, (str, os.PathLike)) or not str(db_path).strip():
+            raise ValueError("A usage database path is required.")
+        if not isinstance(identity_secret, str) or len(identity_secret) < 32:
+            raise ValueError("A stable identity secret of at least 32 characters is required.")
+        limits = (
+            max_users,
+            user_turns_per_minute,
+            user_turns_per_day,
+            global_turns_per_minute,
+            global_turns_per_day,
+        )
+        if any(not isinstance(value, int) or isinstance(value, bool) or value < 1 for value in limits):
+            raise ValueError("All usage limits must be positive integers.")
+
+        self.db_path = os.path.abspath(os.fspath(db_path))
+        parent = os.path.dirname(self.db_path)
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        if os.path.isdir(self.db_path):
+            raise ValueError("The usage database path points to a directory.")
+
+        self.identity_secret = identity_secret.encode("utf-8")
+        self.max_users = max_users
+        self.user_turns_per_minute = user_turns_per_minute
+        self.user_turns_per_day = user_turns_per_day
+        self.global_turns_per_minute = global_turns_per_minute
+        self.global_turns_per_day = global_turns_per_day
+        self.clock = clock
+        self.provider_limits = dict(self.DEFAULT_PROVIDER_LIMITS)
+        if provider_limits is not None:
+            for provider, values in provider_limits.items():
+                if provider not in self.provider_limits:
+                    raise ValueError(f"Unsupported provider: {provider}")
+                if (
+                    not isinstance(values, (tuple, list))
+                    or len(values) != 4
+                    or any(not isinstance(value, int) or isinstance(value, bool) or value < 1 for value in values)
+                ):
+                    raise ValueError("Provider limits must contain four positive integers.")
+                self.provider_limits[provider] = tuple(values)
+
+        self._initialize_database()
+
+    def _connect(self):
+        import os
+        import sqlite3
+
+        connection = sqlite3.connect(
+            self.db_path,
+            timeout=15,
+            isolation_level=None,
+        )
+        connection.execute("PRAGMA busy_timeout = 15000")
+        connection.execute("PRAGMA synchronous = FULL")
+        try:
+            os.chmod(self.db_path, 0o600)
+        except OSError:
+            connection.close()
+            raise
+        return connection
+
+    def _initialize_database(self):
+        connection = self._connect()
+        try:
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS usage_users (
+                    user_hash TEXT PRIMARY KEY,
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS usage_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_hash TEXT NOT NULL,
+                    event_type TEXT NOT NULL CHECK (
+                        event_type IN ('chat_turn', 'provider_call')
+                    ),
+                    provider TEXT,
+                    created_at INTEGER NOT NULL,
+                    utc_day INTEGER NOT NULL,
+                    FOREIGN KEY (user_hash) REFERENCES usage_users(user_hash)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_usage_events_user_minute
+                    ON usage_events(user_hash, event_type, provider, created_at);
+
+                CREATE INDEX IF NOT EXISTS idx_usage_events_global_minute
+                    ON usage_events(event_type, provider, created_at);
+
+                CREATE INDEX IF NOT EXISTS idx_usage_events_user_day
+                    ON usage_events(user_hash, event_type, provider, utc_day);
+
+                CREATE INDEX IF NOT EXISTS idx_usage_events_global_day
+                    ON usage_events(event_type, provider, utc_day);
+
+                CREATE TABLE IF NOT EXISTS usage_meta (
+                    meta_key TEXT PRIMARY KEY,
+                    meta_value INTEGER NOT NULL
+                );
+
+                INSERT OR IGNORE INTO usage_meta(meta_key, meta_value)
+                    VALUES ('last_seen_epoch', 0);
+                """
+            )
+        finally:
+            connection.close()
+
+    def _user_hash(self, user_email):
+        import hashlib
+        import hmac
+
+        if not isinstance(user_email, str) or not user_email.strip():
+            return None
+        normalized = user_email.strip().casefold()
+        return hmac.new(
+            self.identity_secret,
+            normalized.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+
+    @staticmethod
+    def _count(connection, *, user_hash=None, event_type, provider, since=None, utc_day=None):
+        clauses = ["event_type = ?"]
+        values = [event_type]
+        if provider is None:
+            clauses.append("provider IS NULL")
+        else:
+            clauses.append("provider = ?")
+            values.append(provider)
+        if user_hash is not None:
+            clauses.append("user_hash = ?")
+            values.append(user_hash)
+        if since is not None:
+            clauses.append("created_at > ?")
+            values.append(since)
+        if utc_day is not None:
+            clauses.append("utc_day = ?")
+            values.append(utc_day)
+        query = "SELECT COUNT(*) FROM usage_events WHERE " + " AND ".join(clauses)
+        return connection.execute(query, values).fetchone()[0]
+
+    @staticmethod
+    def _denied(message):
+        return False, message
+
+    def _reserve(self, user_email, event_type, provider=None):
+        user_hash = self._user_hash(user_email)
+        if user_hash is None:
+            return self._denied("Sign in with an approved account before submitting a question.")
+
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+
+            raw_now = int(self.clock())
+            last_now = connection.execute(
+                "SELECT meta_value FROM usage_meta WHERE meta_key = 'last_seen_epoch'"
+            ).fetchone()[0]
+            now = max(raw_now, last_now)
+            connection.execute(
+                "UPDATE usage_meta SET meta_value = ? WHERE meta_key = 'last_seen_epoch'",
+                (now,),
+            )
+            utc_day = now // 86400
+            connection.execute(
+                "DELETE FROM usage_events WHERE created_at < ?",
+                (now - 172800,),
+            )
+
+            user_exists = connection.execute(
+                "SELECT 1 FROM usage_users WHERE user_hash = ?",
+                (user_hash,),
+            ).fetchone() is not None
+
+            if not user_exists:
+                if event_type != "chat_turn":
+                    connection.execute("ROLLBACK")
+                    return self._denied("Reserve a chat turn before reserving a provider call.")
+                user_count = connection.execute(
+                    "SELECT COUNT(*) FROM usage_users"
+                ).fetchone()[0]
+                if user_count >= self.max_users:
+                    connection.execute("ROLLBACK")
+                    return self._denied(
+                        "The invite-only beta has reached its configured user limit."
+                    )
+
+            if event_type == "chat_turn":
+                user_minute_limit = self.user_turns_per_minute
+                user_day_limit = self.user_turns_per_day
+                global_minute_limit = self.global_turns_per_minute
+                global_day_limit = self.global_turns_per_day
+                label = "chat-turn"
+            elif event_type == "provider_call" and provider in self.provider_limits:
+                (
+                    user_minute_limit,
+                    user_day_limit,
+                    global_minute_limit,
+                    global_day_limit,
+                ) = self.provider_limits[provider]
+                label = f"{provider} provider-call"
+            else:
+                connection.execute("ROLLBACK")
+                return self._denied("Unsupported usage reservation.")
+
+            user_minute = self._count(
+                connection,
+                user_hash=user_hash,
+                event_type=event_type,
+                provider=provider,
+                since=now - 60,
+            )
+            user_day = self._count(
+                connection,
+                user_hash=user_hash,
+                event_type=event_type,
+                provider=provider,
+                utc_day=utc_day,
+            )
+            global_minute = self._count(
+                connection,
+                event_type=event_type,
+                provider=provider,
+                since=now - 60,
+            )
+            global_day = self._count(
+                connection,
+                event_type=event_type,
+                provider=provider,
+                utc_day=utc_day,
+            )
+
+            if user_day >= user_day_limit:
+                connection.execute("ROLLBACK")
+                return self._denied(
+                    f"Your {label} daily limit has been reached. Try again after the UTC daily reset."
+                )
+            if user_minute >= user_minute_limit:
+                connection.execute("ROLLBACK")
+                return self._denied(
+                    f"Your {label} per-minute limit has been reached. Please try again shortly."
+                )
+            if global_day >= global_day_limit:
+                connection.execute("ROLLBACK")
+                return self._denied(
+                    f"The application's {label} daily limit has been reached. Try again after the UTC daily reset."
+                )
+            if global_minute >= global_minute_limit:
+                connection.execute("ROLLBACK")
+                return self._denied(
+                    f"The application's {label} per-minute limit has been reached. Please try again shortly."
+                )
+
+            if not user_exists:
+                connection.execute(
+                    "INSERT INTO usage_users(user_hash, created_at) VALUES (?, ?)",
+                    (user_hash, now),
+                )
+
+            connection.execute(
+                """
+                INSERT INTO usage_events(
+                    user_hash, event_type, provider, created_at, utc_day
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (user_hash, event_type, provider, now, utc_day),
+            )
+            connection.execute("COMMIT")
+            return True, ""
+        except Exception:
+            try:
+                connection.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+        finally:
+            connection.close()
+
+    def reserve_chat_turn(self, user_email):
+        """Atomically reserve a chat turn against persistent user and global limits."""
+        return self._reserve(user_email, "chat_turn")
+
+    def reserve_provider_call(self, user_email, provider):
+        """Atomically reserve one OpenAI or Gemini API call before it is sent."""
+        if not isinstance(provider, str):
+            return self._denied("Unsupported provider.")
+        return self._reserve(user_email, "provider_call", provider.strip().casefold())
