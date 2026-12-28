@@ -12,6 +12,22 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ai_duo_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ai_duo_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/ai_duo_test
     steps:
       # Pin third-party actions to verified immutable commit SHAs.
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -29,7 +45,7 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install pytest
       - name: Compile Python
-        run: python -m compileall -q app.py duo_core.py tests
+        run: python -m compileall -q app.py duo_core.py postgres_usage.py tests
       - name: Run regression tests
         run: python -m pytest -q
       - name: Validate Render startup script
