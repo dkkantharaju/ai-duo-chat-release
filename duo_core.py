@@ -125,7 +125,7 @@ def request_gemini(client, model, prompt):
             "Gemini request completed (model=%s, elapsed_ms=%d, has_answer=%s)",
             model,
             int((time.monotonic() - started) * 1000),
-            result != EMPTY_RESPONSE,
+            provider_result_status("Gemini", result) == "Completed",
         )
         return result
     except Exception as exc:
