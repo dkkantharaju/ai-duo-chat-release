@@ -146,6 +146,12 @@ class PostgresUsageGuard(SQLiteUsageGuard):
             )
             """,
             """
+            CREATE TABLE IF NOT EXISTS usage_user_blocks (
+                user_hash TEXT PRIMARY KEY,
+                blocked_at BIGINT NOT NULL
+            )
+            """,
+            """
             CREATE TABLE IF NOT EXISTS usage_events (
                 event_id BIGSERIAL PRIMARY KEY,
                 user_hash TEXT NOT NULL,
