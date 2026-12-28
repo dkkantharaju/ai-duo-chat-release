@@ -109,10 +109,12 @@ is_render = any(
     os.environ.get(name)
     for name in ("RENDER", "RENDER_SERVICE_ID", "RENDER_EXTERNAL_URL", "RENDER_INSTANCE_ID")
 )
-if is_render and not usage_db_path:
+if is_render and (
+    not usage_db_path or not os.path.isabs(usage_db_path)
+):
     st.error(
-        "AI Duo Chat beta is disabled because AI_DUO_USAGE_DB is not configured. "
-        "Mount durable storage and point this setting to the SQLite database file."
+        "AI Duo Chat beta is disabled because AI_DUO_USAGE_DB must be an absolute path "
+        "on mounted durable storage."
     )
     st.stop()
 
