@@ -6,7 +6,7 @@ from openai import OpenAI
 from google import genai
 from google.genai import types
 
-from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, is_admin_identity, parse_access_mode, normalize_email_list, reserve_provider_call_safely, clear_provider_credentials, delete_user_data_and_clear_session
+from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, is_admin_identity, validate_access_configuration, reserve_provider_call_safely, clear_provider_credentials, delete_user_data_and_clear_session
 
 # ---------------- PAGE SETTINGS ----------------
 
@@ -63,25 +63,13 @@ auth_configured = (
 )
 
 try:
-    access_mode = parse_access_mode(get_config_value("ACCESS_MODE"))
-except ValueError:
-    st.error("Access configuration is invalid. ACCESS_MODE must be invite_only or public.")
-    st.stop()
-
-allowed_emails = normalize_email_list(get_config_value("ALLOWED_EMAILS"))
-admin_emails = normalize_email_list(get_config_value("ADMIN_EMAILS"))
-
-if (
-    not auth_configured
-    or (access_mode == "invite_only" and (not allowed_emails or len(allowed_emails) > 50))
-    or not admin_emails
-    or len(admin_emails) > 10
-):
-    st.error(
-        "AI Duo Chat access is disabled. Verify Google OIDC settings, configure "
-        "1–50 ALLOWED_EMAILS for invite_only mode, and configure 1–10 ADMIN_EMAILS "
-        "in every access mode."
+    access_mode, allowed_emails, admin_emails = validate_access_configuration(
+        get_config_value("ACCESS_MODE"),
+        get_config_value("ALLOWED_EMAILS"),
+        get_config_value("ADMIN_EMAILS"),
     )
+except ValueError as exc:
+    st.error(f"AI Duo Chat access is disabled: {exc}")
     st.stop()
 
 if not bool(get_claim("is_logged_in", False)):

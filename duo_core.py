@@ -57,6 +57,22 @@ def normalize_email_list(raw_value):
     })
 
 
+def validate_access_configuration(access_mode_value, allowed_emails_value, admin_emails_value):
+    """Validate and normalize server-side access configuration, failing closed."""
+    access_mode = parse_access_mode(access_mode_value)
+    allowed_emails = normalize_email_list(allowed_emails_value)
+    admin_emails = normalize_email_list(admin_emails_value)
+
+    if not admin_emails or len(admin_emails) > 10:
+        raise ValueError("Configure between 1 and 10 ADMIN_EMAILS.")
+    if access_mode == "invite_only" and (
+        not allowed_emails or len(allowed_emails) > 50
+    ):
+        raise ValueError("Invite-only mode requires between 1 and 50 ALLOWED_EMAILS.")
+
+    return access_mode, allowed_emails, admin_emails
+
+
 def is_authorized_identity(email, email_verified, expires_at, allowed_emails, now=None, access_mode="invite_only"):
     """Require verified, unexpired OIDC; enforce allowlist unless public mode is enabled."""
     if not isinstance(email, str) or email_verified is not True:

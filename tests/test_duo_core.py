@@ -794,3 +794,44 @@ def test_admin_snapshot_purges_expired_events_using_monotonic_clock(tmp_path):
     snapshot = guard.admin_usage_snapshot(hours=24)
     assert snapshot["chat_turns"] == 0
     assert snapshot["denied_attempts"] == 0
+
+
+def test_validate_access_configuration_requires_admins_in_every_mode():
+    import pytest
+    from duo_core import validate_access_configuration
+
+    with pytest.raises(ValueError, match="ADMIN_EMAILS"):
+        validate_access_configuration("invite_only", ["user@example.com"], [])
+    with pytest.raises(ValueError, match="ADMIN_EMAILS"):
+        validate_access_configuration("public", [], [])
+
+
+def test_validate_access_configuration_invite_only_requires_allowlist():
+    import pytest
+    from duo_core import validate_access_configuration
+
+    with pytest.raises(ValueError, match="ALLOWED_EMAILS"):
+        validate_access_configuration("invite_only", [], ["admin@example.com"])
+
+
+def test_validate_access_configuration_public_mode_allows_empty_invite_list():
+    from duo_core import validate_access_configuration
+
+    mode, allowed, admins = validate_access_configuration(
+        "public", [], [" Admin@example.com "]
+    )
+    assert mode == "public"
+    assert allowed == []
+    assert admins == ["admin@example.com"]
+
+
+def test_validate_access_configuration_enforces_list_size_limits():
+    import pytest
+    from duo_core import validate_access_configuration
+
+    many_users = [f"user{i}@example.com" for i in range(51)]
+    many_admins = [f"admin{i}@example.com" for i in range(11)]
+    with pytest.raises(ValueError, match="ALLOWED_EMAILS"):
+        validate_access_configuration("invite_only", many_users, ["admin@example.com"])
+    with pytest.raises(ValueError, match="ADMIN_EMAILS"):
+        validate_access_configuration("public", [], many_admins)
