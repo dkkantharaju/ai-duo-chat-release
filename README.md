@@ -83,7 +83,7 @@ Do not submit passwords, access tokens, confidential business information, perso
 ## Current limitations
 
 - The Google allowlist is authorization for a small invite-only beta, not a complete production identity-management or account-administration system.
-- Request limits and login/session behavior are process-local. They are not durable across restarts or shared across replicas. Do not scale beyond one process until an external durable rate-limit and spend-control store is implemented.
+- SQLite usage counters are durable only when `AI_DUO_USAGE_DB` points to mounted persistent storage. SQLite is limited to one service instance; multiple replicas require a shared transactional store. Streamlit login/session state remains session-based.
 - Provider credentials are held by the service. All approved beta users share the provider quotas and billing account.
 - There is no durable per-user monetary cap, abuse-monitoring dashboard, persistent chat storage, chat export, or account deletion workflow.
 - Default model IDs (`gpt-6-luna` and `gemini-3.5-flash-lite`) are configurable and must be checked against current provider availability and account access. A provider can return quota errors (HTTP 429), transient capacity errors (HTTP 503), or timeouts; the app does not retry Gemini requests automatically.
