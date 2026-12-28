@@ -6,7 +6,7 @@ from openai import OpenAI
 from google import genai
 from google.genai import types
 
-from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity
+from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, reserve_provider_call_safely
 
 # ---------------- PAGE SETTINGS ----------------
 
@@ -136,10 +136,7 @@ except Exception:
 
 def reserve_provider_slot(provider):
     """Fail closed if persistent usage storage is unavailable."""
-    try:
-        return usage_guard.reserve_provider_call(current_email, provider)
-    except Exception:
-        return False, "Persistent usage controls are unavailable. No provider request was sent."
+    return reserve_provider_call_safely(usage_guard, current_email, provider)
 
 
 # A browser session can change Google accounts. Never carry one user's chat history
@@ -382,7 +379,7 @@ Explain your reasoning clearly.
             gemini_ready = provider_result_status("Gemini", current["gemini"]) == "Completed"
 
             if openai_client is not None and openai_ready and gemini_ready:
-                allowed_call, message = usage_guard.reserve_provider_call(current_email, "openai")
+                allowed_call, message = reserve_provider_slot("openai")
                 if allowed_call:
                     combined = combined_assessment(
                         openai_client, openai_model, prompt,
