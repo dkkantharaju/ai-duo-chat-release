@@ -327,6 +327,7 @@ class SQLiteUsageGuard:
         self.db_path = os.path.abspath(os.fspath(db_path))
         parent = os.path.dirname(self.db_path)
         os.makedirs(parent, mode=0o700, exist_ok=True)
+        os.chmod(parent, 0o700)
         if os.path.isdir(self.db_path):
             raise ValueError("The usage database path points to a directory.")
 
