@@ -30,23 +30,69 @@ def build_previous_context(history, max_items=5, max_chars_per_field=2000):
     return "\n".join(blocks)
 
 
-def is_authorized_identity(email, email_verified, expires_at, allowed_emails, now=None):
-    """Require a verified, unexpired OIDC email present in the explicit allowlist."""
+def parse_access_mode(value):
+    """Return a validated access mode; missing configuration stays invite-only."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return "invite_only"
+    if not isinstance(value, str):
+        raise ValueError("ACCESS_MODE must be invite_only or public.")
+    normalized = value.strip().casefold()
+    if normalized not in {"invite_only", "public"}:
+        raise ValueError("ACCESS_MODE must be invite_only or public.")
+    return normalized
+
+
+def normalize_email_list(raw_value):
+    """Normalize a comma-separated string or list without retaining raw values."""
+    if isinstance(raw_value, str):
+        values = raw_value.split(",")
+    elif isinstance(raw_value, (list, tuple, set, frozenset)):
+        values = raw_value
+    else:
+        values = ()
+    return sorted({
+        item.strip().casefold()
+        for item in values
+        if isinstance(item, str) and item.strip()
+    })
+
+
+def is_authorized_identity(email, email_verified, expires_at, allowed_emails, now=None, access_mode="invite_only"):
+    """Require verified, unexpired OIDC; enforce allowlist unless public mode is enabled."""
     if not isinstance(email, str) or email_verified is not True:
         return False
     if not isinstance(expires_at, (int, float)) or isinstance(expires_at, bool):
         return False
-    if not isinstance(allowed_emails, (list, tuple, set, frozenset)):
-        return False
     current_time = time.time() if now is None else now
     if expires_at <= current_time:
+        return False
+    normalized_email = email.strip().casefold()
+    if not normalized_email:
+        return False
+    if access_mode == "public":
+        return True
+    if access_mode != "invite_only":
+        return False
+    if not isinstance(allowed_emails, (list, tuple, set, frozenset)):
         return False
     permitted = {
         item.strip().casefold()
         for item in allowed_emails
         if isinstance(item, str) and item.strip()
     }
-    return bool(email.strip()) and email.strip().casefold() in permitted
+    return normalized_email in permitted
+
+
+def is_admin_identity(email, email_verified, expires_at, admin_emails, now=None):
+    """Require a verified, unexpired OIDC identity on the separate admin allowlist."""
+    return is_authorized_identity(
+        email,
+        email_verified,
+        expires_at,
+        admin_emails,
+        now=now,
+        access_mode="invite_only",
+    )
 
 def clear_provider_credentials(session_state):
     """Remove user-supplied provider keys from the active Streamlit session."""
@@ -475,6 +521,21 @@ class SQLiteUsageGuard:
                 CREATE INDEX IF NOT EXISTS idx_usage_events_global_day
                     ON usage_events(event_type, provider, utc_day);
 
+                CREATE TABLE IF NOT EXISTS usage_denials (
+                    denial_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_hash TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    provider TEXT,
+                    denial_code TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_usage_denials_created
+                    ON usage_denials(created_at);
+
+                CREATE INDEX IF NOT EXISTS idx_usage_denials_user_created
+                    ON usage_denials(user_hash, created_at);
+
                 CREATE TABLE IF NOT EXISTS usage_meta (
                     meta_key TEXT PRIMARY KEY,
                     meta_value INTEGER NOT NULL
@@ -548,6 +609,10 @@ class SQLiteUsageGuard:
                 "DELETE FROM usage_events WHERE created_at < ?",
                 (now - 172800,),
             )
+            connection.execute(
+                "DELETE FROM usage_denials WHERE created_at < ?",
+                (now - 172800,),
+            )
             inactive_before = now - 30 * 86400
             connection.execute(
                 """
@@ -563,6 +628,18 @@ class SQLiteUsageGuard:
                 (inactive_before,),
             )
 
+            def deny(reason_code, message):
+                connection.execute(
+                    """
+                    INSERT INTO usage_denials(
+                        user_hash, event_type, provider, denial_code, created_at
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (user_hash, event_type, provider, reason_code, now),
+                )
+                connection.execute("COMMIT")
+                return self._denied(message)
+
             user_exists = connection.execute(
                 "SELECT 1 FROM usage_users WHERE user_hash = ?",
                 (user_hash,),
@@ -570,16 +647,18 @@ class SQLiteUsageGuard:
 
             if not user_exists:
                 if event_type != "chat_turn":
-                    connection.execute("ROLLBACK")
-                    return self._denied("Reserve a chat turn before reserving a provider call.")
+                    return deny(
+                        "provider_without_turn",
+                        "Reserve a chat turn before reserving a provider call.",
+                    )
                 user_count = connection.execute(
                     "SELECT COUNT(*) FROM usage_users WHERE last_seen_at >= ?",
                     (inactive_before,),
                 ).fetchone()[0]
                 if user_count >= self.max_users:
-                    connection.execute("ROLLBACK")
-                    return self._denied(
-                        "The invite-only beta has reached its configured user limit."
+                    return deny(
+                        "active_user_capacity",
+                        "The application has reached its configured active-user limit.",
                     )
 
             if event_type == "chat_turn":
@@ -628,24 +707,24 @@ class SQLiteUsageGuard:
             )
 
             if user_day >= user_day_limit:
-                connection.execute("ROLLBACK")
-                return self._denied(
-                    f"Your {label} daily limit has been reached. Try again after the UTC daily reset."
+                return deny(
+                    "user_daily_limit",
+                    f"Your {label} daily limit has been reached. Try again after the UTC daily reset.",
                 )
             if user_minute >= user_minute_limit:
-                connection.execute("ROLLBACK")
-                return self._denied(
-                    f"Your {label} per-minute limit has been reached. Please try again shortly."
+                return deny(
+                    "user_minute_limit",
+                    f"Your {label} per-minute limit has been reached. Please try again shortly.",
                 )
             if global_day >= global_day_limit:
-                connection.execute("ROLLBACK")
-                return self._denied(
-                    f"The application's {label} daily limit has been reached. Try again after the UTC daily reset."
+                return deny(
+                    "global_daily_limit",
+                    f"The application's {label} daily limit has been reached. Try again after the UTC daily reset.",
                 )
             if global_minute >= global_minute_limit:
-                connection.execute("ROLLBACK")
-                return self._denied(
-                    f"The application's {label} per-minute limit has been reached. Please try again shortly."
+                return deny(
+                    "global_minute_limit",
+                    f"The application's {label} per-minute limit has been reached. Please try again shortly.",
                 )
 
             if not user_exists:
@@ -656,8 +735,7 @@ class SQLiteUsageGuard:
                     """,
                     (user_hash, now, now),
                 )
-
-            if user_exists:
+            else:
                 connection.execute(
                     "UPDATE usage_users SET last_seen_at = ? WHERE user_hash = ?",
                     (now, user_hash),
@@ -692,6 +770,121 @@ class SQLiteUsageGuard:
             return self._denied("Unsupported provider.")
         return self._reserve(user_email, "provider_call", provider.strip().casefold())
 
+    def admin_usage_snapshot(self, hours=24, top_n=10):
+        """Return aggregate abuse metrics with pseudonymous user IDs only."""
+        if not isinstance(hours, int) or isinstance(hours, bool) or not 1 <= hours <= 168:
+            raise ValueError("hours must be an integer between 1 and 168.")
+        if not isinstance(top_n, int) or isinstance(top_n, bool) or not 1 <= top_n <= 50:
+            raise ValueError("top_n must be an integer between 1 and 50.")
+
+        now = int(self.clock())
+        since = now - hours * 3600
+        connection = self._connect()
+        try:
+            chat_turns = connection.execute(
+                "SELECT COUNT(*) FROM usage_events WHERE event_type = 'chat_turn' AND created_at >= ?",
+                (since,),
+            ).fetchone()[0]
+            openai_calls = connection.execute(
+                "SELECT COUNT(*) FROM usage_events WHERE event_type = 'provider_call' AND provider = 'openai' AND created_at >= ?",
+                (since,),
+            ).fetchone()[0]
+            gemini_calls = connection.execute(
+                "SELECT COUNT(*) FROM usage_events WHERE event_type = 'provider_call' AND provider = 'gemini' AND created_at >= ?",
+                (since,),
+            ).fetchone()[0]
+            denied_attempts = connection.execute(
+                "SELECT COUNT(*) FROM usage_denials WHERE created_at >= ?",
+                (since,),
+            ).fetchone()[0]
+            active_users = connection.execute(
+                """
+                SELECT COUNT(*) FROM (
+                    SELECT user_hash FROM usage_events WHERE created_at >= ?
+                    UNION
+                    SELECT user_hash FROM usage_denials WHERE created_at >= ?
+                )
+                """,
+                (since, since),
+            ).fetchone()[0]
+            denial_reasons = [
+                {"reason": row[0], "count": row[1]}
+                for row in connection.execute(
+                    """
+                    SELECT denial_code, COUNT(*) AS total
+                    FROM usage_denials
+                    WHERE created_at >= ?
+                    GROUP BY denial_code
+                    ORDER BY total DESC, denial_code
+                    """,
+                    (since,),
+                ).fetchall()
+            ]
+            top_users = [
+                {
+                    "user_id": row[0][:10],
+                    "accepted_requests": row[1],
+                    "denied_attempts": row[2],
+                }
+                for row in connection.execute(
+                    """
+                    SELECT user_hash, SUM(accepted), SUM(denied)
+                    FROM (
+                        SELECT user_hash, COUNT(*) AS accepted, 0 AS denied
+                        FROM usage_events
+                        WHERE created_at >= ?
+                        GROUP BY user_hash
+                        UNION ALL
+                        SELECT user_hash, 0 AS accepted, COUNT(*) AS denied
+                        FROM usage_denials
+                        WHERE created_at >= ?
+                        GROUP BY user_hash
+                    )
+                    GROUP BY user_hash
+                    ORDER BY SUM(denied) DESC, SUM(accepted) DESC
+                    LIMIT ?
+                    """,
+                    (since, since, top_n),
+                ).fetchall()
+            ]
+            recent_denials = [
+                {
+                    "user_id": row[0][:10],
+                    "event_type": row[1],
+                    "provider": row[2] or "",
+                    "reason": row[3],
+                    "timestamp": row[4],
+                }
+                for row in connection.execute(
+                    """
+                    SELECT user_hash, event_type, provider, denial_code, created_at
+                    FROM usage_denials
+                    WHERE created_at >= ?
+                    ORDER BY created_at DESC, denial_id DESC
+                    LIMIT 25
+                    """,
+                    (since,),
+                ).fetchall()
+            ]
+            registered_users = connection.execute(
+                "SELECT COUNT(*) FROM usage_users WHERE last_seen_at >= ?",
+                (now - 30 * 86400,),
+            ).fetchone()[0]
+            return {
+                "window_hours": hours,
+                "active_users": active_users,
+                "registered_users_30d": registered_users,
+                "chat_turns": chat_turns,
+                "openai_calls": openai_calls,
+                "gemini_calls": gemini_calls,
+                "denied_attempts": denied_attempts,
+                "denial_reasons": denial_reasons,
+                "top_users": top_users,
+                "recent_denials": recent_denials,
+            }
+        finally:
+            connection.close()
+
     def delete_user_data(self, user_email):
         """Delete one identity's HMAC-keyed usage profile and all associated events."""
         user_hash = self._user_hash(user_email)
@@ -705,8 +898,16 @@ class SQLiteUsageGuard:
                 "SELECT COUNT(*) FROM usage_events WHERE user_hash = ?",
                 (user_hash,),
             ).fetchone()[0]
+            denial_count = connection.execute(
+                "SELECT COUNT(*) FROM usage_denials WHERE user_hash = ?",
+                (user_hash,),
+            ).fetchone()[0]
             connection.execute(
                 "DELETE FROM usage_events WHERE user_hash = ?",
+                (user_hash,),
+            )
+            connection.execute(
+                "DELETE FROM usage_denials WHERE user_hash = ?",
                 (user_hash,),
             )
             connection.execute(
@@ -714,7 +915,7 @@ class SQLiteUsageGuard:
                 (user_hash,),
             )
             connection.execute("COMMIT")
-            return event_count
+            return event_count + denial_count
         except Exception:
             try:
                 connection.execute("ROLLBACK")

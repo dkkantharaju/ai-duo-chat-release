@@ -643,3 +643,114 @@ def test_delete_user_data_failure_clears_keys_without_claiming_success():
     assert "gemini_api_key_input" not in state
     assert state["history"] == [{"question": "retained until deletion succeeds"}]
     assert state["identity_email"] == "alice@example.com"
+
+
+def test_access_mode_defaults_to_invite_only_and_rejects_unknown_values():
+    import pytest
+    from duo_core import parse_access_mode
+
+    assert parse_access_mode(None) == "invite_only"
+    assert parse_access_mode("  ") == "invite_only"
+    assert parse_access_mode("PUBLIC") == "public"
+    assert parse_access_mode("invite_only") == "invite_only"
+    with pytest.raises(ValueError):
+        parse_access_mode("open-to-everyone")
+
+
+def test_normalize_email_list_handles_strings_and_lists():
+    from duo_core import normalize_email_list
+
+    assert normalize_email_list(" Alice@example.com,BOB@example.com,alice@example.com ") == [
+        "alice@example.com",
+        "bob@example.com",
+    ]
+    assert normalize_email_list([" Alice@example.com ", None, ""]) == ["alice@example.com"]
+    assert normalize_email_list(None) == []
+
+
+def test_public_access_requires_verified_and_unexpired_identity_without_allowlist():
+    from duo_core import is_authorized_identity
+
+    assert is_authorized_identity(
+        "public-user@example.com", True, 2000, [], now=1000, access_mode="public"
+    )
+    assert not is_authorized_identity(
+        "public-user@example.com", False, 2000, [], now=1000, access_mode="public"
+    )
+    assert not is_authorized_identity(
+        "public-user@example.com", True, 900, [], now=1000, access_mode="public"
+    )
+    assert not is_authorized_identity(
+        "public-user@example.com", True, 2000, [], now=1000, access_mode="invalid"
+    )
+
+
+def test_admin_identity_requires_separate_allowlist():
+    from duo_core import is_admin_identity
+
+    assert is_admin_identity("admin@example.com", True, 2000, ["admin@example.com"], now=1000)
+    assert not is_admin_identity("ordinary@example.com", True, 2000, ["admin@example.com"], now=1000)
+
+
+def test_sqlite_usage_guard_records_denials_and_returns_pseudonymous_admin_snapshot(tmp_path):
+    database = tmp_path / "usage.sqlite3"
+    guard = SQLiteUsageGuard(
+        database,
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        user_turns_per_day=1,
+        global_turns_per_day=10,
+        clock=lambda: 1000,
+    )
+
+    assert guard.reserve_chat_turn("alice@example.com")[0]
+    allowed, message = guard.reserve_chat_turn("alice@example.com")
+    assert not allowed
+    assert "daily limit" in message.lower()
+    assert guard.reserve_chat_turn("bob@example.com")[0]
+
+    snapshot = guard.admin_usage_snapshot(hours=24, top_n=10)
+    assert snapshot["chat_turns"] == 2
+    assert snapshot["active_users"] == 2
+    assert snapshot["denied_attempts"] == 1
+    assert snapshot["denial_reasons"] == [{"reason": "user_daily_limit", "count": 1}]
+    assert len(snapshot["top_users"]) == 2
+    alice_hash = guard._user_hash("alice@example.com")[:10]
+    alice_row = next(row for row in snapshot["top_users"] if row["user_id"] == alice_hash)
+    assert alice_row["accepted_requests"] == 1
+    assert alice_row["denied_attempts"] == 1
+    assert "alice@example.com" not in repr(snapshot)
+    assert "bob@example.com" not in repr(snapshot)
+
+
+def test_sqlite_usage_guard_deletes_denial_events_with_user_data(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "usage.sqlite3"
+    guard = SQLiteUsageGuard(
+        database,
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        user_turns_per_day=1,
+        clock=lambda: 1000,
+    )
+    assert guard.reserve_chat_turn("alice@example.com")[0]
+    assert not guard.reserve_chat_turn("alice@example.com")[0]
+
+    deleted = guard.delete_user_data("alice@example.com")
+    assert deleted == 2  # one accepted reservation and one denial
+
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM usage_denials").fetchone()[0] == 0
+
+
+def test_sqlite_admin_snapshot_rejects_invalid_windows(tmp_path):
+    import pytest
+
+    guard = SQLiteUsageGuard(
+        tmp_path / "usage.sqlite3",
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        clock=lambda: 1000,
+    )
+    with pytest.raises(ValueError):
+        guard.admin_usage_snapshot(hours=0)
+    with pytest.raises(ValueError):
+        guard.admin_usage_snapshot(hours=24, top_n=0)

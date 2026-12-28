@@ -6,7 +6,7 @@ from openai import OpenAI
 from google import genai
 from google.genai import types
 
-from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, reserve_provider_call_safely, clear_provider_credentials, delete_user_data_and_clear_session
+from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, is_admin_identity, parse_access_mode, normalize_email_list, reserve_provider_call_safely, clear_provider_credentials, delete_user_data_and_clear_session
 
 # ---------------- PAGE SETTINGS ----------------
 
@@ -62,24 +62,34 @@ auth_configured = (
     and auth_config.get("redirect_uri", "").endswith("/oauth2callback")
 )
 
-raw_allowed_emails = get_config_value("ALLOWED_EMAILS")
-if isinstance(raw_allowed_emails, str):
-    allowed_emails = [item.strip().casefold() for item in raw_allowed_emails.split(",") if item.strip()]
-elif isinstance(raw_allowed_emails, (list, tuple, set)):
-    allowed_emails = [item.strip().casefold() for item in raw_allowed_emails if isinstance(item, str) and item.strip()]
-else:
-    allowed_emails = []
+try:
+    access_mode = parse_access_mode(get_config_value("ACCESS_MODE"))
+except ValueError:
+    st.error("Access configuration is invalid. ACCESS_MODE must be invite_only or public.")
+    st.stop()
 
-allowed_emails = sorted(set(allowed_emails))
+allowed_emails = normalize_email_list(get_config_value("ALLOWED_EMAILS"))
+admin_emails = normalize_email_list(get_config_value("ADMIN_EMAILS"))
 
-if not auth_configured or not allowed_emails or len(allowed_emails) > 50:
+if (
+    not auth_configured
+    or len(allowed_emails) > 50
+    or len(admin_emails) > 10
+    or (access_mode == "invite_only" and not allowed_emails)
+    or (access_mode == "public" and not admin_emails)
+):
     st.error(
-        "AI Duo Chat beta access is disabled. Configure the Google OIDC secrets and an allowlist of 1–50 approved email addresses."
+        "AI Duo Chat access is disabled. Verify Google OIDC settings, configure "
+        "1–50 allowed emails for invite_only mode, and configure 1–10 ADMIN_EMAILS "
+        "for public mode."
     )
     st.stop()
 
 if not bool(get_claim("is_logged_in", False)):
-    st.info("AI Duo Chat is currently an invite-only beta. Sign in with an approved Google account to continue.")
+    if access_mode == "invite_only":
+        st.info("AI Duo Chat is currently an invite-only beta. Sign in with an approved Google account to continue.")
+    else:
+        st.info("AI Duo Chat public preview sign-in is enabled. Use a verified Google account to continue.")
     st.button("Continue with Google", on_click=st.login)
     st.stop()
 
@@ -107,6 +117,7 @@ if not is_authorized_identity(
     token_expiry,
     allowed_emails,
     now=time.time(),
+    access_mode=access_mode,
 ):
     st.error("This Google account is not authorized for the AI Duo Chat beta, or its sign-in session has expired.")
     st.button("Sign out", on_click=sign_out_and_clear)
@@ -169,6 +180,48 @@ def delete_my_app_data(user_email, guard):
 def reserve_provider_slot(provider):
     """Fail closed if persistent usage storage is unavailable."""
     return reserve_provider_call_safely(usage_guard, current_email, provider)
+
+
+is_admin = is_admin_identity(
+    current_email,
+    email_verified,
+    token_expiry,
+    admin_emails,
+    now=time.time(),
+)
+if is_admin:
+    with st.sidebar.expander("Admin: usage and abuse monitoring", expanded=False):
+        try:
+            admin_snapshot = usage_guard.admin_usage_snapshot(hours=24, top_n=10)
+        except Exception:
+            st.error("Usage monitoring is temporarily unavailable.")
+        else:
+            st.caption(
+                f"Last {admin_snapshot['window_hours']} hours. User identifiers are pseudonymous HMAC prefixes; no email addresses are displayed."
+            )
+            metric_cols = st.columns(3)
+            metric_cols[0].metric("Active users", admin_snapshot["active_users"])
+            metric_cols[1].metric("Chat turns", admin_snapshot["chat_turns"])
+            metric_cols[2].metric("Denied attempts", admin_snapshot["denied_attempts"])
+            provider_cols = st.columns(2)
+            provider_cols[0].metric("OpenAI calls", admin_snapshot["openai_calls"])
+            provider_cols[1].metric("Gemini calls", admin_snapshot["gemini_calls"])
+            st.caption(
+                f"Active usage profiles in the last 30 days: {admin_snapshot['registered_users_30d']}"
+            )
+            st.markdown("**Most active pseudonymous users**")
+            if admin_snapshot["top_users"]:
+                st.dataframe(admin_snapshot["top_users"], use_container_width=True, hide_index=True)
+            else:
+                st.caption("No usage recorded in this window.")
+            st.markdown("**Rate-limit and capacity denials**")
+            if admin_snapshot["denial_reasons"]:
+                st.dataframe(admin_snapshot["denial_reasons"], use_container_width=True, hide_index=True)
+            else:
+                st.caption("No denied requests recorded in this window.")
+            if admin_snapshot["recent_denials"]:
+                st.markdown("**Recent denied attempts**")
+                st.dataframe(admin_snapshot["recent_denials"], use_container_width=True, hide_index=True)
 
 
 # A browser session can change Google accounts. Never carry one user's chat history

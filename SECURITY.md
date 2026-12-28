@@ -15,7 +15,10 @@ Do not include live API keys, passwords, personal data, or private conversation 
 
 - The hosted beta uses Google OpenID Connect (OIDC) through Streamlit authentication.
 - The app requires a verified Google email claim, a non-expired identity token, and an exact match against the server-side `ALLOWED_EMAILS` allowlist.
-- The allowlist must contain between 1 and 50 email addresses. Do not put provider API keys or OAuth client secrets in source control.
+- `ACCESS_MODE` defaults to `invite_only`. Invite-only mode requires 1–50 addresses in `ALLOWED_EMAILS`; `public` mode permits any verified, unexpired Google identity but still requires at least one administrator in `ADMIN_EMAILS`.
+- `ADMIN_EMAILS` is a separate server-side list, maximum 10 entries. Only verified identities on this list can see usage and abuse metrics. Do not rely on UI visibility as the only authorization control.
+- Public preview mode retains the 50-active-usage-profile cap and existing global/per-user request limits. It is not unrestricted public launch and should not be enabled until shared persistence, monitoring, and operational support are ready.
+- Do not put provider API keys or OAuth client secrets in source control.
 - OIDC authenticates identity; the application allowlist performs authorization.
 - The app clears the active session's conversation history on sign-out and when the signed-in account changes.
 - Google OAuth client secret, Streamlit cookie secret, and allowlist belong in the Render secret file. Provider API keys are supplied by each user through password-type controls; do not configure shared provider keys as service environment variables.
@@ -28,11 +31,12 @@ Do not include live API keys, passwords, personal data, or private conversation 
 - Chat-turn reservations are stored transactionally in SQLite: five per user per minute and 30 per user per UTC day; global caps are 10 per minute and 100 per UTC day.
 - Provider-call reservations are tracked separately: per user, OpenAI 10/minute and 60/day, Gemini 5/minute and 30/day; global OpenAI 20/minute and 200/day, Gemini 10/minute and 100/day. A combined assessment uses an additional OpenAI reservation. OpenAI and Gemini response output is capped at 1,200 tokens per call, and combined assessment output at 800 tokens. Incomplete provider responses are treated as failures and are not sent into combined assessment.
 - Production must set `AI_DUO_USAGE_DB` to a file on mounted durable storage. On Render, the app fails closed if this setting is absent. The database uses the stable Streamlit OAuth cookie secret as an HMAC key; raw email addresses are not stored. Keep that cookie secret stable while retaining the database.
-- Request events older than 48 hours are deleted. An identity hash is removed after 30 days of inactivity. The database contains usage metadata only, not prompts or responses.
+- Accepted usage events and quota-denial events older than 48 hours are deleted. An identity hash is removed after 30 days of inactivity. The database contains keyed usage metadata only, not prompts or responses.
+- Quota denials are recorded with a denial reason, provider/event type, timestamp and HMAC identity hash. They do not include an email, IP address, user-agent, prompt, response, or API key. An admin-only dashboard summarizes the preceding 24 hours and displays only shortened HMAC prefixes.
 - SQLite supports one service instance and concurrent requests through database transactions; it is not a shared multi-replica database. Use a shared transactional store before scaling.
 - Request-count limits are not monetary spend caps. Token usage and model prices vary. Configure provider-side spending controls where available and monitor actual usage; do not rely on usage alerts as hard caps.
 - Each user's OpenAI and Gemini calls authenticate with that user's own key and are billed to the account associated with that key. Provider quotas and billing are not shared through service-level credentials.
-- There is no persistent conversation database, export, federated Google-account deactivation, or abuse-monitoring dashboard. Users can delete their app-side HMAC-keyed usage profile/events and active session, but Google identity management and provider-side data retention remain outside this application. Conversation history is held in Streamlit session state; hosting and provider systems have their own data handling and retention practices.
+- The admin metrics panel is a basic rate-limit/usage monitor; it does not detect IP/device patterns, botnets, stolen identities, or abuse outside the app's request counters. There is no persistent conversation database, export, federated Google-account deactivation, or advanced abuse-monitoring system. Users can delete their app-side HMAC-keyed usage profile/events and active session, but Google identity management and provider-side data retention remain outside this application. Conversation history is held in Streamlit session state; hosting and provider systems have their own data handling and retention practices.
 - This is a restricted beta, not an unrestricted public multi-user deployment.
 
 ## Provider calls and data handling

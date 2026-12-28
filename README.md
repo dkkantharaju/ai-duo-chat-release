@@ -9,8 +9,9 @@ AI Duo Chat is a Streamlit application that sends a question to OpenAI and Googl
 - Optional combined assessment that identifies agreements, disagreements, omissions, and possible inaccuracies.
 - Configurable model identifiers.
 - Conversation history held in the active Streamlit session, with a bounded recent history.
-- Invite-only Google sign-in using OpenID Connect (OIDC) and a server-side approved-email allowlist.
-- Per-user and overall request-count limits for a small beta.
+- Google sign-in using OpenID Connect (OIDC), with invite-only access by default and a separately configurable, limited public-preview mode.
+- Per-user and overall request-count limits, including admin-only pseudonymous abuse monitoring.
+- BYOK provider authentication: each user supplies their own OpenAI and/or Gemini API key.
 
 ## Requirements
 
@@ -34,6 +35,8 @@ Provider access, model availability, quotas, and pricing are controlled by the p
 
    ```toml
    ALLOWED_EMAILS = ["your-google-account@example.com"]
+   ADMIN_EMAILS = ["your-admin-google-account@example.com"]
+   ACCESS_MODE = "invite_only"
 
    [auth]
    redirect_uri = "http://localhost:8501/oauth2callback"
@@ -52,7 +55,7 @@ Provider access, model availability, quotas, and pricing are controlled by the p
    streamlit run app.py
    ```
 
-The application fails closed unless the OIDC settings and an allowlist containing 1–50 approved email addresses are configured. Google sign-in authenticates an identity; the app's own allowlist decides whether that identity may use the beta. The app requires Google's `email_verified` claim and a valid, unexpired identity token.
+The application fails closed unless OIDC settings and a valid access mode are configured. `ACCESS_MODE` defaults to `invite_only`; this mode requires 1–50 exact approved addresses in `ALLOWED_EMAILS`. `ADMIN_EMAILS` is a separate list of up to 10 verified Google identities that can see the admin monitoring panel. The app requires Google's `email_verified` claim and a valid, unexpired identity token. To prepare a limited public preview, set `ACCESS_MODE=public`; this bypasses the invite allowlist but still requires verified Google sign-in, at least one `ADMIN_EMAILS` entry, and the existing 50-active-user ceiling and global request limits. Public mode is not unrestricted public launch and must remain off until the remaining controls are validated.
 
 ## Stage 1: invite-only hosted beta
 
@@ -66,7 +69,7 @@ The hosted app is designed to be reachable by URL but usable only by approved Go
 6. Attach durable storage to the Render service, mounted at `/var/data`, and set the environment variable `AI_DUO_USAGE_DB=/var/data/usage.sqlite3`. The app refuses to start on Render when this path is missing; never place the usage database on the ephemeral container filesystem.
 7. Keep the service to one running instance. SQLite provides transactional limits across concurrent requests and process restarts on the mounted disk, but it is not a shared multi-replica database.
 
-Usage limits are stored transactionally in SQLite at `AI_DUO_USAGE_DB`. Defaults are five chat turns per user per minute and 30 per user per UTC day, plus global caps of 10 turns per minute and 100 per UTC day. Provider-call ceilings are enforced separately: per user, OpenAI 10/minute and 60/day, Gemini 5/minute and 30/day; globally, OpenAI 20/minute and 200/day, Gemini 10/minute and 100/day. A combined assessment consumes an additional OpenAI provider-call reservation. OpenAI and Gemini responses are each capped at 1,200 generated tokens; the combined assessment is capped at 800 generated tokens. A result marked incomplete by a provider is not counted as a completed answer and is excluded from combined assessment. Identity records use an HMAC of the normalized email address keyed by the stable Streamlit OAuth cookie secret; the raw email is not stored in the usage database. Request events are retained for up to 48 hours and inactive identity hashes are removed after 30 days. Keep the cookie secret unchanged while retaining the database.
+Usage limits and quota-denial events are stored transactionally in SQLite at `AI_DUO_USAGE_DB`. Defaults are five chat turns per user per minute and 30 per user per UTC day, plus global caps of 10 turns per minute and 100 per UTC day. When an administrator listed in `ADMIN_EMAILS` signs in, the sidebar shows 24-hour active-user, chat-turn, provider-call and denial metrics plus pseudonymous per-user activity and denial reasons. The dashboard never displays raw user email addresses. Denial events are retained for up to 48 hours and are deleted with the user's usage record. Provider-call ceilings are enforced separately: per user, OpenAI 10/minute and 60/day, Gemini 5/minute and 30/day; globally, OpenAI 20/minute and 200/day, Gemini 10/minute and 100/day. A combined assessment consumes an additional OpenAI provider-call reservation. OpenAI and Gemini responses are each capped at 1,200 generated tokens; the combined assessment is capped at 800 generated tokens. A result marked incomplete by a provider is not counted as a completed answer and is excluded from combined assessment. Identity records use an HMAC of the normalized email address keyed by the stable Streamlit OAuth cookie secret; the raw email is not stored in the usage database. Request events are retained for up to 48 hours and inactive identity hashes are removed after 30 days. Keep the cookie secret unchanged while retaining the database.
 
 These request-count ceilings are durable usage safeguards, **not a rupee or dollar spend cap**. Token usage and model pricing vary, and a request-count limit cannot guarantee a maximum bill. Configure provider-account spending controls where available, monitor actual usage, and keep the invite-only allowlist small. Do not treat billing alerts as hard spending limits. SQLite is for one service instance; use a shared transactional database before scaling to multiple replicas.
 
@@ -82,10 +85,11 @@ Do not submit passwords, access tokens, confidential business information, perso
 
 ## Current limitations
 
-- The Google allowlist is authorization for a small invite-only beta, not a complete production identity-management or account-administration system.
+- Invite-only mode is the default. Public preview mode is a controlled test mode for up to 50 active usage profiles, not unrestricted launch. The Google allowlist is not a complete production identity-management or account-administration system.
+- The admin dashboard is available only to verified identities in `ADMIN_EMAILS` and displays pseudonymous usage/denial metrics; it is not a full security operations or IP/device abuse-detection system.
 - SQLite usage counters are durable only when `AI_DUO_USAGE_DB` points to mounted persistent storage. SQLite is limited to one service instance; multiple replicas require a shared transactional store. Streamlit login/session state remains session-based.
 - Each user supplies their own provider API key and is responsible for its provider billing, quota, key security, and revocation. The application does not use a shared provider API key.
-- There is no app-managed currency-denominated limit, abuse-monitoring dashboard, persistent chat storage, chat export, or federated Google-account deactivation. Users can delete their app-side usage record and current session from Privacy and data; Google sign-in itself remains managed by Google.
+- There is no app-managed currency-denominated limit, IP/device anomaly detection, persistent chat storage, chat export, or federated Google-account deactivation. Users can delete their app-side usage record and current session from Privacy and data; Google sign-in itself remains managed by Google.
 - Default model IDs (`gpt-6-luna` and `gemini-3.5-flash-lite`) are configurable and must be checked against current provider availability and account access. A provider can return quota errors (HTTP 429), transient capacity errors (HTTP 503), or timeouts; the app does not retry Gemini requests automatically.
 - The project is experimental and is not a substitute for independent verification of AI-generated answers.
 
