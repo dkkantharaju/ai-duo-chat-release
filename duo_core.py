@@ -44,16 +44,12 @@ def is_authorized_identity(email, email_verified, expires_at, allowed_emails, no
     return bool(email.strip()) and email.strip().casefold() in permitted
 
 def _usable_answer(value, provider):
-    """Reject absent, non-string, blank, or known provider-error results."""
-    if not isinstance(value, str) or not value.strip():
-        return False
-    if value == EMPTY_RESPONSE:
-        return False
-    if value == f"{provider} API key is missing.":
-        return False
-    if value.startswith(f"{provider} request failed."):
-        return False
-    return True
+    """Accept only provider results that the UI classifies as completed.
+
+    In particular, timeout, quota, missing-credential, and transport-error
+    messages are status text, not answers suitable for combined assessment.
+    """
+    return provider_result_status(provider, value) == "Completed"
 
 
 def _safe_provider_error(exc):
