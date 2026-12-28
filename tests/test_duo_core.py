@@ -835,3 +835,59 @@ def test_validate_access_configuration_enforces_list_size_limits():
         validate_access_configuration("invite_only", many_users, ["admin@example.com"])
     with pytest.raises(ValueError, match="ADMIN_EMAILS"):
         validate_access_configuration("public", [], many_admins)
+
+
+def test_usage_denial_schema_migrates_existing_database(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "usage.sqlite3"
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            """
+            CREATE TABLE usage_denials (
+                denial_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_hash TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                provider TEXT,
+                denial_code TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """
+        )
+
+    guard = SQLiteUsageGuard(
+        database,
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        user_turns_per_day=1,
+        clock=lambda: 1000,
+    )
+    assert guard.reserve_chat_turn("alice@example.com")[0]
+    assert not guard.reserve_chat_turn("alice@example.com")[0]
+    snapshot = guard.admin_usage_snapshot()
+    assert snapshot["denied_attempts"] == 1
+
+    with sqlite3.connect(database) as connection:
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(usage_denials)")
+        }
+        assert "attempt_count" in columns
+
+
+def test_public_preview_capacity_denial_is_visible_to_admin(tmp_path):
+    guard = SQLiteUsageGuard(
+        tmp_path / "usage.sqlite3",
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        max_users=1,
+        clock=lambda: 1000,
+    )
+    assert guard.reserve_chat_turn("first-user@example.com")[0]
+    allowed, message = guard.reserve_chat_turn("second-user@example.com")
+    assert not allowed
+    assert "active-user limit" in message.lower()
+
+    snapshot = guard.admin_usage_snapshot()
+    assert snapshot["registered_users_30d"] == 1
+    assert snapshot["denied_attempts"] == 1
+    assert snapshot["denial_reasons"] == [
+        {"reason": "active_user_capacity", "count": 1}
+    ]
