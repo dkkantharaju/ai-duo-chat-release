@@ -10,6 +10,7 @@ from duo_core import (
     provider_result_status,
     request_gemini,
     request_openai,
+    reserve_provider_call_safely,
     SQLiteUsageGuard,
     MAX_PROVIDER_OUTPUT_TOKENS,
     MAX_COMBINED_OUTPUT_TOKENS,
@@ -515,3 +516,33 @@ def test_combined_assessment_skips_incomplete_response_status():
     )
     assert "skipped" in result.lower()
     assert client_calls == []
+
+
+def test_reserve_provider_call_safely_preserves_success_and_denial():
+    class AllowedGuard:
+        def reserve_provider_call(self, email, provider):
+            return True, ""
+
+    class DeniedGuard:
+        def reserve_provider_call(self, email, provider):
+            return False, "Daily provider limit reached."
+
+    assert reserve_provider_call_safely(
+        AllowedGuard(), "alice@example.com", "openai"
+    ) == (True, "")
+    assert reserve_provider_call_safely(
+        DeniedGuard(), "alice@example.com", "gemini"
+    ) == (False, "Daily provider limit reached.")
+
+
+def test_reserve_provider_call_safely_fails_closed_on_storage_error():
+    class BrokenGuard:
+        def reserve_provider_call(self, email, provider):
+            raise OSError("database unavailable")
+
+    allowed, message = reserve_provider_call_safely(
+        BrokenGuard(), "alice@example.com", "openai"
+    )
+    assert not allowed
+    assert "no provider request was sent" in message.lower()
+    assert "database unavailable" not in message.lower()
