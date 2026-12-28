@@ -10,6 +10,7 @@ from duo_core import (
     provider_result_status,
     request_gemini,
     request_openai,
+    SQLiteUsageGuard,
 )
 
 
@@ -309,3 +310,156 @@ def test_per_user_guard_rejects_blank_identity():
     assert not guard.reserve("   ")[0]
     assert not guard.reserve(None)[0]
     assert guard._guards == {}
+
+
+def test_sqlite_usage_guard_persists_chat_turn_limit_across_instances(tmp_path):
+    database = tmp_path / "usage.sqlite3"
+    settings = {
+        "identity_secret": "test-identity-secret-that-is-at-least-32-chars",
+        "user_turns_per_minute": 5,
+        "user_turns_per_day": 1,
+        "global_turns_per_minute": 10,
+        "global_turns_per_day": 10,
+        "clock": lambda: 1000,
+    }
+
+    first_instance = SQLiteUsageGuard(database, **settings)
+    assert first_instance.reserve_chat_turn("alice@example.com")[0]
+
+    # A new object simulates a process restart; the limit remains enforced.
+    second_instance = SQLiteUsageGuard(database, **settings)
+    allowed, message = second_instance.reserve_chat_turn("alice@example.com")
+    assert not allowed
+    assert "daily limit" in message.lower()
+
+
+def test_sqlite_usage_guard_persists_provider_call_limits(tmp_path):
+    database = tmp_path / "usage.sqlite3"
+    settings = {
+        "identity_secret": "test-identity-secret-that-is-at-least-32-chars",
+        "provider_limits": {
+            "openai": (1, 1, 1, 1),
+            "gemini": (1, 1, 1, 1),
+        },
+        "clock": lambda: 1000,
+    }
+
+    first_instance = SQLiteUsageGuard(database, **settings)
+    assert first_instance.reserve_chat_turn("alice@example.com")[0]
+    assert first_instance.reserve_provider_call("alice@example.com", "openai")[0]
+    assert first_instance.reserve_provider_call("alice@example.com", "gemini")[0]
+
+    second_instance = SQLiteUsageGuard(database, **settings)
+    assert not second_instance.reserve_provider_call(
+        "alice@example.com", "openai"
+    )[0]
+    assert not second_instance.reserve_provider_call(
+        "alice@example.com", "gemini"
+    )[0]
+
+
+def test_sqlite_usage_guard_persists_user_cap_and_hides_raw_email(tmp_path):
+    database = tmp_path / "usage.sqlite3"
+    settings = {
+        "identity_secret": "test-identity-secret-that-is-at-least-32-chars",
+        "max_users": 1,
+        "clock": lambda: 1000,
+    }
+
+    guard = SQLiteUsageGuard(database, **settings)
+    assert guard.reserve_chat_turn("alice@example.com")[0]
+    allowed, message = guard.reserve_chat_turn("bob@example.com")
+    assert not allowed
+    assert "user limit" in message.lower()
+
+    raw_database = database.read_bytes()
+    assert b"alice@example.com" not in raw_database
+    assert b"bob@example.com" not in raw_database
+
+
+def test_sqlite_usage_guard_enforces_limits_under_concurrency(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    database = tmp_path / "usage.sqlite3"
+    guard = SQLiteUsageGuard(
+        database,
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        user_turns_per_minute=3,
+        user_turns_per_day=3,
+        global_turns_per_minute=3,
+        global_turns_per_day=3,
+        clock=lambda: 1000,
+    )
+
+    with ThreadPoolExecutor(max_workers=10) as executor:
+        results = list(
+            executor.map(
+                lambda _: guard.reserve_chat_turn("alice@example.com")[0],
+                range(10),
+            )
+        )
+
+    assert sum(results) == 3
+
+
+def test_sqlite_usage_guard_uses_utc_day_reset(tmp_path):
+    database = tmp_path / "usage.sqlite3"
+    clock = [86399]
+    guard = SQLiteUsageGuard(
+        database,
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        user_turns_per_minute=5,
+        user_turns_per_day=1,
+        global_turns_per_minute=10,
+        global_turns_per_day=5,
+        clock=lambda: clock[0],
+    )
+
+    assert guard.reserve_chat_turn("alice@example.com")[0]
+    assert not guard.reserve_chat_turn("alice@example.com")[0]
+    clock[0] = 86400
+    assert guard.reserve_chat_turn("alice@example.com")[0]
+
+
+def test_sqlite_usage_guard_rejects_weak_secret_and_bad_limits(tmp_path):
+    import pytest
+
+    with pytest.raises(ValueError):
+        SQLiteUsageGuard(
+            tmp_path / "usage.sqlite3",
+            identity_secret="too-short",
+        )
+
+    with pytest.raises(ValueError):
+        SQLiteUsageGuard(
+            tmp_path / "other.sqlite3",
+            identity_secret="test-identity-secret-that-is-at-least-32-chars",
+            max_users=0,
+        )
+
+
+def test_sqlite_usage_guard_rejects_provider_calls_without_turn(tmp_path):
+    guard = SQLiteUsageGuard(
+        tmp_path / "usage.sqlite3",
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        clock=lambda: 1000,
+    )
+    allowed, message = guard.reserve_provider_call(
+        "alice@example.com", "openai"
+    )
+    assert not allowed
+    assert "reserve a chat turn" in message.lower()
+
+
+def test_sqlite_usage_guard_rejects_unknown_provider(tmp_path):
+    guard = SQLiteUsageGuard(
+        tmp_path / "usage.sqlite3",
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        clock=lambda: 1000,
+    )
+    assert guard.reserve_chat_turn("alice@example.com")[0]
+    allowed, message = guard.reserve_provider_call(
+        "alice@example.com", "unknown"
+    )
+    assert not allowed
+    assert "unsupported" in message.lower()
