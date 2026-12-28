@@ -16,7 +16,7 @@ Do not include live API keys, passwords, personal data, or private conversation 
 - The hosted beta uses Google OpenID Connect (OIDC) through Streamlit authentication.
 - The app requires a verified Google email claim and a non-expired identity token. Authorization then follows the configured access mode: exact server-side `ALLOWED_EMAILS` match in invite-only mode, or verified identity in public-preview mode.
 - `ACCESS_MODE` defaults to `invite_only`. Invite-only mode requires 1–50 addresses in `ALLOWED_EMAILS`; `public` mode permits any verified, unexpired Google identity but still requires at least one administrator in `ADMIN_EMAILS`.
-- `ADMIN_EMAILS` is a separate server-side list, maximum 10 entries. Only verified identities on this list can see usage and abuse metrics. Do not rely on UI visibility as the only authorization control.
+- `ADMIN_EMAILS` is a separate, required server-side list of 1–10 identities in every access mode. Admin identities are also allowed to sign in under invite-only mode without being duplicated in `ALLOWED_EMAILS`; only verified identities on this list can see usage and abuse metrics. Do not rely on UI visibility as the only authorization control.
 - Public preview mode retains the 50-active-usage-profile cap and existing global/per-user request limits. It is not unrestricted public launch and should not be enabled until shared persistence, monitoring, and operational support are ready.
 - Do not put provider API keys or OAuth client secrets in source control.
 - OIDC authenticates identity; the application allowlist performs authorization.
