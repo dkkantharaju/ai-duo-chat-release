@@ -872,7 +872,7 @@ class SQLiteUsageGuard:
                     SELECT user_hash FROM usage_events WHERE created_at >= ?
                     UNION
                     SELECT user_hash FROM usage_denials WHERE created_at >= ?
-                )
+                ) AS active_user_set
                 """,
                 (since, since),
             ).fetchone()[0]
@@ -908,7 +908,7 @@ class SQLiteUsageGuard:
                         FROM usage_denials
                         WHERE created_at >= ?
                         GROUP BY user_hash
-                    )
+                    ) AS usage_activity
                     GROUP BY user_hash
                     ORDER BY SUM(denied) DESC, SUM(accepted) DESC
                     LIMIT ?
