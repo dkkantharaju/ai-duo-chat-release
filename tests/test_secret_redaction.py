@@ -54,3 +54,28 @@ def test_gemini_error_logs_do_not_include_model_identifier_or_credentials(caplog
     assert google_key not in result
     assert custom_key not in result
     assert "Gemini request failed after one API attempt" in caplog.text
+
+
+def test_clear_provider_credentials_removes_keys_but_preserves_other_session_data():
+    from duo_core import clear_provider_credentials
+
+    state = {
+        "openai_api_key_input": "openai-secret",
+        "gemini_api_key_input": "gemini-secret",
+        "history": [{"question": "keep this"}],
+        "identity_email": "user@example.com",
+    }
+
+    clear_provider_credentials(state)
+
+    assert "openai_api_key_input" not in state
+    assert "gemini_api_key_input" not in state
+    assert state["history"] == [{"question": "keep this"}]
+    assert state["identity_email"] == "user@example.com"
+
+
+def test_clear_provider_credentials_is_safe_for_missing_session_state():
+    from duo_core import clear_provider_credentials
+
+    assert clear_provider_credentials(None) is None
+    assert clear_provider_credentials(object()) is None

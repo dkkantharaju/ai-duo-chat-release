@@ -48,6 +48,14 @@ def is_authorized_identity(email, email_verified, expires_at, allowed_emails, no
     }
     return bool(email.strip()) and email.strip().casefold() in permitted
 
+def clear_provider_credentials(session_state):
+    """Remove user-supplied provider keys from the active Streamlit session."""
+    if session_state is None or not hasattr(session_state, "pop"):
+        return
+    for field in ("openai_api_key_input", "gemini_api_key_input"):
+        session_state.pop(field, None)
+
+
 def _usable_answer(value, provider):
     """Accept only provider results that the UI classifies as completed.
 

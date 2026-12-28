@@ -6,7 +6,7 @@ from openai import OpenAI
 from google import genai
 from google.genai import types
 
-from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, reserve_provider_call_safely
+from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, reserve_provider_call_safely, clear_provider_credentials
 
 # ---------------- PAGE SETTINGS ----------------
 
@@ -87,6 +87,15 @@ current_email = get_claim("email", "")
 email_verified = get_claim("email_verified", False)
 token_expiry = get_claim("exp")
 
+
+def sign_out_and_clear():
+    """Clear user-owned API keys and session data before ending sign-in."""
+    clear_provider_credentials(st.session_state)
+    st.session_state.pop("history", None)
+    st.session_state.pop("identity_email", None)
+    st.logout()
+
+
 if not is_authorized_identity(
     current_email,
     email_verified,
@@ -95,7 +104,7 @@ if not is_authorized_identity(
     now=time.time(),
 ):
     st.error("This Google account is not authorized for the AI Duo Chat beta, or its sign-in session has expired.")
-    st.button("Sign out", on_click=st.logout)
+    st.button("Sign out", on_click=sign_out_and_clear)
     st.stop()
 
 current_email = current_email.strip().casefold()
@@ -143,12 +152,11 @@ def reserve_provider_slot(provider):
 # into another user's session.
 if st.session_state.get("identity_email") != current_email:
     st.session_state.history = []
+    clear_provider_credentials(st.session_state)
     st.session_state.identity_email = current_email
 
 if st.sidebar.button("Sign out"):
-    st.session_state.history = []
-    st.session_state.identity_email = ""
-    st.logout()
+    sign_out_and_clear()
     st.stop()
 
 # ---------------- SESSION HISTORY ----------------
@@ -160,7 +168,31 @@ if "history" not in st.session_state:
 
 with st.sidebar:
     st.header("AI Settings")
-    st.caption("Your question and recent context are sent to both configured providers. If combined assessment is enabled, both responses are also sent to OpenAI. Do not enter secrets or confidential information.")
+    st.caption(
+        "Bring your own provider API keys. Each provider bills the account associated with the key you enter."
+    )
+    openai_key = st.text_input(
+        "OpenAI API key",
+        type="password",
+        key="openai_api_key_input",
+    )
+    gemini_key = st.text_input(
+        "Gemini API key",
+        type="password",
+        key="gemini_api_key_input",
+    )
+    st.caption(
+        "Keys remain in this signed-in session's server memory. The app does not write them to the usage database, chat history, or files. They pass through the hosted app server to the provider, so only enter keys if you trust the operator. Use Clear API keys or Sign out to remove them."
+    )
+    st.button(
+        "Clear API keys",
+        on_click=clear_provider_credentials,
+        args=(st.session_state,),
+    )
+
+    st.caption(
+        "Your question and recent context are sent to both configured providers. If combined assessment is enabled, both responses are also sent to OpenAI. Do not enter passwords or other secrets in chat."
+    )
 
     openai_model = st.text_input(
         "ChatGPT model",
@@ -189,13 +221,14 @@ with st.sidebar:
         st.session_state.history = []
         st.rerun()
 
-# ---------------- API CLIENTS ----------------
+# ---------------- USER-OWNED API CLIENTS ----------------
 
 openai_client = None
 gemini_client = None
+openai_key = openai_key.strip() if isinstance(openai_key, str) else ""
+gemini_key = gemini_key.strip() if isinstance(gemini_key, str) else ""
 
 try:
-    openai_key = get_config_value("OPENAI_API_KEY")
     if openai_key:
         openai_client = OpenAI(
             api_key=openai_key,
@@ -203,10 +236,9 @@ try:
             max_retries=0
         )
 except Exception:
-    st.warning("OpenAI setup failed. Check that OPENAI_API_KEY is configured correctly.")
+    st.warning("OpenAI client setup failed. Check your API key and account access.")
 
 try:
-    gemini_key = get_config_value("GEMINI_API_KEY")
     if gemini_key:
         gemini_client = genai.Client(
             api_key=gemini_key,
@@ -218,7 +250,7 @@ try:
             )
         )
 except Exception:
-    st.warning("Gemini setup failed. Check that GEMINI_API_KEY is configured correctly.")
+    st.warning("Gemini client setup failed. Check your API key and account access.")
 
 # ---------------- DISPLAY OLD HISTORY ----------------
 
@@ -249,6 +281,10 @@ for item in st.session_state.history:
 prompt = st.chat_input("Ask both AI assistants...")
 
 if prompt:
+    if not openai_key and not gemini_key:
+        st.error("Enter at least one provider API key in AI Settings before submitting a question.")
+        st.stop()
+
     # Reject oversized input before consuming an application-wide turn.
     if len(prompt) > 12000:
         st.error("Question is too long. Limit it to 12,000 characters.")

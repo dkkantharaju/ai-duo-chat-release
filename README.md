@@ -15,11 +15,11 @@ AI Duo Chat is a Streamlit application that sends a question to OpenAI and Googl
 ## Requirements
 
 - Python 3.11 or newer.
-- An OpenAI API key with access to a Responses API model for ChatGPT responses.
-- A Google Gemini API key with access to a supported Gemini model for Gemini responses.
+- Your own OpenAI API key with access to a Responses API model for ChatGPT responses.
+- Your own Google Gemini API key with access to a supported Gemini model for Gemini responses.
 - A Google OAuth/OIDC web client for sign-in.
 
-Provider access, model availability, quotas, and pricing are controlled by the providers and may change. The current default models are gpt-6-luna for OpenAI and gemini-3.5-flash-lite for Gemini; both model identifiers can be changed in the sidebar. Each provider is called independently. The Gemini SDK and application make one API attempt per submitted message; transient HTTP 503 errors are reported but not retried. The combined assessment sends the user's question and both assistants' responses (including Gemini's response) to OpenAI for comparison. It makes an additional OpenAI API request and may incur additional charges. API usage is billed by the providers according to account usage, model, and pricing.
+Provider access, model availability, quotas, and pricing are controlled by the providers and may change. AI Duo Chat uses BYOK: each user enters their own OpenAI and/or Gemini API key in password fields. Each provider bills the account associated with the entered key; the app does not use shared service-level provider keys. Consumer ChatGPT and Google AI subscriptions do not automatically include developer API usage. The current default models are gpt-6-luna for OpenAI and gemini-3.5-flash-lite for Gemini; both model identifiers can be changed in the sidebar. Each provider is called independently. The Gemini SDK and application make one API attempt per submitted message; transient HTTP 503 errors are reported but not retried. The combined assessment sends the user's question and both assistants' responses (including Gemini's response) to OpenAI for comparison. It makes an additional OpenAI API request and may incur additional charges. API usage is billed by the providers according to account usage, model, and pricing.
 
 ## Run locally
 
@@ -43,7 +43,7 @@ Provider access, model availability, quotas, and pricing are controlled by the p
    server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
    ```
 
-   Configure provider API keys separately as environment variables `OPENAI_API_KEY` and `GEMINI_API_KEY`, or add them as top-level entries in the local secrets file.
+   Do not put provider API keys in local secrets or environment variables. Enter your own key(s) in the app's password fields after signing in.
 
 4. Register the exact local redirect URI with your Google OAuth client.
 5. Start the application:
@@ -62,7 +62,7 @@ The hosted app is designed to be reachable by URL but usable only by approved Go
 2. Register `https://ai-duo-chat.onrender.com/oauth2callback` as an authorized redirect URI.
 3. Add a Render Secret File named `secrets.toml` containing the `ALLOWED_EMAILS` array and the `[auth]` settings shown above, using the real OAuth client values and a strong random cookie secret.
 4. Set the Render start command to `bash render_start.sh`. The script copies the secret file from Render's secret-file mount into Streamlit's ignored `.streamlit/secrets.toml` path at startup.
-5. Keep `OPENAI_API_KEY` and `GEMINI_API_KEY` in Render environment variables. Never put provider credentials in Git or share them with beta users.
+5. Do not configure shared `OPENAI_API_KEY` or `GEMINI_API_KEY` service environment variables. Each signed-in user enters their own provider key in the app; usage is billed to that user's provider account.
 6. Attach durable storage to the Render service, mounted at `/var/data`, and set the environment variable `AI_DUO_USAGE_DB=/var/data/usage.sqlite3`. The app refuses to start on Render when this path is missing; never place the usage database on the ephemeral container filesystem.
 7. Keep the service to one running instance. SQLite provides transactional limits across concurrent requests and process restarts on the mounted disk, but it is not a shared multi-replica database.
 
@@ -76,7 +76,7 @@ An OpenAI API account with no available credits will continue to return a provid
 
 Questions and bounded prior conversation context are sent to each configured provider independently to generate its response. If combined assessment is enabled, the question and both providers' responses are also sent to OpenAI; this includes sharing Gemini's response with OpenAI. Review the applicable provider privacy terms and data controls before use.
 
-The app keeps recent conversation records in Streamlit session state only; it does not currently provide a persistent conversation database, export, or account-based deletion workflow. The app clears the current session history when the user signs out or the signed-in Google account changes. Hosting infrastructure and its operators may have their own logging and retention behavior.
+The app keeps recent conversation records in Streamlit session state only; it does not currently provide a persistent conversation database, export, or account-based deletion workflow. User-supplied provider API keys are also held only in the active Streamlit session memory; the app code does not write them to the usage database, chat history, or files. Keys are transmitted through the hosted app server to the provider, so the hosting operator could access them while a session is active. The app clears keys and conversation history on sign-out or when the signed-in Google account changes; users can also use Clear API keys. Hosting infrastructure and its operators may have their own logging and retention behavior.
 
 Do not submit passwords, access tokens, confidential business information, personal data, or other sensitive information unless you are authorized to share it with the configured providers and hosting service.
 
@@ -84,8 +84,8 @@ Do not submit passwords, access tokens, confidential business information, perso
 
 - The Google allowlist is authorization for a small invite-only beta, not a complete production identity-management or account-administration system.
 - SQLite usage counters are durable only when `AI_DUO_USAGE_DB` points to mounted persistent storage. SQLite is limited to one service instance; multiple replicas require a shared transactional store. Streamlit login/session state remains session-based.
-- Provider credentials are held by the service. All approved beta users share the provider quotas and billing account.
-- There is no durable per-user monetary cap, abuse-monitoring dashboard, persistent chat storage, chat export, or account deletion workflow.
+- Each user supplies their own provider API key and is responsible for its provider billing, quota, key security, and revocation. The application does not use a shared provider API key.
+- There is no app-managed currency-denominated limit, abuse-monitoring dashboard, persistent chat storage, chat export, or account deletion workflow.
 - Default model IDs (`gpt-6-luna` and `gemini-3.5-flash-lite`) are configurable and must be checked against current provider availability and account access. A provider can return quota errors (HTTP 429), transient capacity errors (HTTP 503), or timeouts; the app does not retry Gemini requests automatically.
 - The project is experimental and is not a substitute for independent verification of AI-generated answers.
 

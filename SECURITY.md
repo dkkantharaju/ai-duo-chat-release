@@ -18,7 +18,9 @@ Do not include live API keys, passwords, personal data, or private conversation 
 - The allowlist must contain between 1 and 50 email addresses. Do not put provider API keys or OAuth client secrets in source control.
 - OIDC authenticates identity; the application allowlist performs authorization.
 - The app clears the active session's conversation history on sign-out and when the signed-in account changes.
-- Google OAuth client secret, Streamlit cookie secret, and allowlist belong in the Render secret file. Provider API keys belong in Render environment variables or another approved secret manager.
+- Google OAuth client secret, Streamlit cookie secret, and allowlist belong in the Render secret file. Provider API keys are supplied by each user through password-type controls; do not configure shared provider keys as service environment variables.
+- User-supplied provider keys exist in active Streamlit session memory only. The application does not write them to the usage database, conversation history, or files, and its own logging does not intentionally log key values. Keys pass through the application server to the provider; the hosting operator could access them while a session is active. Users must trust the operator and revoke keys if they suspect exposure.
+- Provider API keys are cleared when the user signs out, when the Google identity changes, or when Clear API keys is selected.
 
 ## Beta request limits and residual risks
 
@@ -28,18 +30,18 @@ Do not include live API keys, passwords, personal data, or private conversation 
 - Request events older than 48 hours are deleted. An identity hash is removed after 30 days of inactivity. The database contains usage metadata only, not prompts or responses.
 - SQLite supports one service instance and concurrent requests through database transactions; it is not a shared multi-replica database. Use a shared transactional store before scaling.
 - Request-count limits are not monetary spend caps. Token usage and model prices vary. Configure provider-side spending controls where available and monitor actual usage; do not rely on usage alerts as hard caps.
-- Provider credentials remain service-level credentials. Every approved beta user shares the configured provider quotas and billing account.
+- Each user's OpenAI and Gemini calls authenticate with that user's own key and are billed to the account associated with that key. Provider quotas and billing are not shared through service-level credentials.
 - There is no persistent conversation database, export, account deletion workflow, or abuse-monitoring dashboard. Conversation history is held in Streamlit session state, but hosting and provider systems have their own data handling and retention practices.
 - This is a restricted beta, not an unrestricted public multi-user deployment.
 
 ## Provider calls and data handling
 
 - Gemini currently defaults to `gemini-3.5-flash-lite` and makes one API attempt per submitted message. Automatic retries are disabled. HTTP 429 quota errors, HTTP 503 service errors, and timeouts are surfaced distinctly.
-- The application makes each configured provider call independently. OpenAI API credits and Gemini project quotas are separate; a consumer ChatGPT or Google AI subscription does not fund provider API use.
+- The application makes each configured provider call independently using the API key entered for that provider. OpenAI API billing and Gemini project quotas are separate; a consumer ChatGPT or Google AI subscription does not automatically fund developer API usage.
 - When combined assessment is enabled, the question and both provider responses (including Gemini's response) are sent to OpenAI for comparison. This is an additional API request and may incur a charge.
 - Do not submit credentials, confidential information, or personal data unless authorized to share it with the configured providers and hosting service.
 - Avoid exposing raw provider exceptions, credentials, prompts, or private conversation data in logs.
 
 ## Public deployment warning
 
-Do not open the hosted application to unrestricted registration or use until durable per-user rate limiting, durable provider-spend controls, abuse monitoring, an account-management process, and a documented data-retention/deletion policy exist. The current allowlisted beta is intentionally limited to a small trusted group.
+Do not open the hosted application to unrestricted registration or use until durable per-user rate limiting, abuse monitoring, an account-management process, and a documented data-retention/deletion policy exist. The current allowlisted beta is intentionally limited to a small trusted group.
