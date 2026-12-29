@@ -288,9 +288,7 @@ if st.session_state.get("identity_email") != current_email:
     st.session_state.pop("admin_account_email", None)
     st.session_state.identity_email = current_email
 
-if st.sidebar.button("Sign out"):
-    sign_out_and_clear()
-    st.stop()
+st.sidebar.button("Sign out", on_click=sign_out_and_clear)
 
 # ---------------- SESSION HISTORY ----------------
 
