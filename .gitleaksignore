@@ -1,0 +1,4 @@
+# One reviewed historical hit from a deliberately malformed, static test-only bearer token.
+# The corresponding current fixture is now clearly synthetic and carries an inline allow marker.
+# This exception is scoped to one commit, one file, one detector rule, and one line.
+c88c285b710be98b3dc45b03756fee39c8124e2f:tests/test_secret_redaction.py:generic-api-key:10
