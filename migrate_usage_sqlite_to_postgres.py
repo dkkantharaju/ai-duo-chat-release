@@ -367,7 +367,7 @@ def migrate_sqlite_to_postgres(
                     blocks,
                 )
             if events:
-                connection.executemany(
+                _executemany(connection,
                     """
                     INSERT INTO usage_events(
                         event_id, user_hash, event_type, provider, created_at, utc_day
@@ -376,7 +376,7 @@ def migrate_sqlite_to_postgres(
                     events,
                 )
             if denials:
-                connection.executemany(
+                _executemany(connection,
                     """
                     INSERT INTO usage_denials(
                         denial_id, user_hash, event_type, provider,
