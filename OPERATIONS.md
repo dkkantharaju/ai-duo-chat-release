@@ -193,9 +193,25 @@ The result must be exactly ok. Restore only to a separate test path first, then 
 - [ ] Network access for backup/restore is approved and restricted; no broad database exposure.
 - [ ] The active database has a supported backup/recovery plan beyond its Free-plan expiry date.
 
+### CI restore utility test — evidence and limits
+
+Commit `ac8ae44251d4f9ab6b54acf39d0a55d96e5bd1b0` added an encrypted-snapshot restore utility and an integration test. The GitHub Actions checks for that commit passed:
+
+- [Push CI](https://github.com/dkkantharaju/ai-duo-chat-release/actions/runs/52554029237)
+- [Pull-request CI](https://github.com/dkkantharaju/ai-duo-chat-release/actions/runs/52554041403)
+- [Push secret-history scan](https://github.com/dkkantharaju/ai-duo-chat-release/actions/runs/52554029234)
+- [Pull-request secret-history scan](https://github.com/dkkantharaju/ai-duo-chat-release/actions/runs/52554041023)
+
+The restore integration test creates a temporary PostgreSQL database in the GitHub Actions test environment, restores synthetic snapshot data, checks the five usage tables, identifiers and sequence state, verifies refusal against a non-empty target/source, and removes the temporary database. This validates the restore utility's safety and mechanics against synthetic data. It is **not** a backup of the active Render staging database and does **not** prove that a real staging backup can be restored or that real staging row counts and identity hashes survive recovery. Therefore, it does not close any of the real-backup/restore acceptance items above.
+
+
 
 
 ## 5. Put a trusted edge in front of Render
+
+### Current staging edge state (verified 2026-12-29)
+
+The Render service configuration for `ai-duo-chat-release-gate3` reports the Render-provided `onrender.com` subdomain as enabled and the service IP allowlist as `0.0.0.0/0` (all IPv4 sources). The retrieved service record does not establish a custom-hostname Cloudflare O2O path, origin-bypass protection, or WAF/rate-limit enforcement. Treat Gate 7 as **not passed**. Do not narrow the allowlist or change domains until a custom-hostname/O2O plan is configured and an owner-approved validation window is available; changing it prematurely could make the staging app unreachable.
 
 For IP-based edge protection, use a custom hostname routed through a trusted proxy/WAF. The existing `onrender.com` hostname alone is not your Cloudflare-controlled zone.
 
