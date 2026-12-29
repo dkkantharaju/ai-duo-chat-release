@@ -108,6 +108,38 @@ Before Gate 6 can pass for a release candidate, select one of these approved per
 
 Do not let the Free database reach its expiry date with required data still on it. Export the data before 2027-01-28, or upgrade it before expiry. The 14-day post-expiry grace period is not a backup strategy.
 
+### Encrypted application-data snapshot utility
+
+The repository now includes `create_postgres_snapshot.py`, which exports the five application-owned usage tables consumed by `restore_postgres_snapshot.py`. It does **not** replace a full `pg_dump`: it excludes database roles, grants, server configuration, and objects outside the application usage schema.
+
+The exporter reads all five tables in one PostgreSQL `REPEATABLE READ READ ONLY` transaction, validates the expected table/column set and 64-character pseudonymous identity hashes, then encrypts the snapshot with AES-256-GCM using a Scrypt-derived key. It prompts for the passphrase twice, writes a new mode-0600 file without overwriting an existing file, and creates a SHA-256 sidecar. The database URL is read only from `AI_DUO_BACKUP_DATABASE_URL`; never put it in command arguments, source control, shell history, screenshots, or chat.
+
+On a trusted operator machine with PostgreSQL client/runtime dependencies installed, securely inject `AI_DUO_BACKUP_DATABASE_URL` into the process environment and run:
+
+```bash
+python create_postgres_snapshot.py --output ai-duo-chat-usage-backup.aes
+```
+
+The utility prints only the source database name, timestamp, per-table row counts, output path, and checksum. Use `restore_postgres_snapshot.py` only with a separate empty target database. The restore utility refuses the source database and non-empty target tables.
+
+#### Staging snapshot evidence — 2026-12-29
+
+A one-off encrypted application-data snapshot was captured from the active Render staging database using one read-only database statement (one consistent MVCC view). It contains:
+
+| Table | Rows |
+|---|---:|
+| `usage_users` | 1 |
+| `usage_user_blocks` | 0 |
+| `usage_events` | 3 |
+| `usage_denials` | 0 |
+| `usage_meta` | 1 |
+
+- Export timestamp: `2026-12-29T15:52:33Z`
+- Artifact: `ai-duo-chat-staging-20261229.aes`
+- SHA-256: `5ddc2489dec87288a828fbbf76b74155726d3de7fbacb839939b2420b5ab8065`
+
+The artifact and checksum are provided separately in the working session, not committed to Git. The owner must save them in an approved durable backup location and store the passphrase separately. Do not treat a temporary conversation attachment as long-term backup retention. This evidence proves an encrypted application-table export and local decrypt round-trip only; it does **not** prove a restore into a separate PostgreSQL database or replace the full logical backup requirement.
+
 ### Manual PostgreSQL logical backup
 
 Run from a trusted workstation or controlled operator environment with PostgreSQL client tools installed and an approved network path. Do not put the connection URL in shell history, source control, chat, screenshots, or logs. The current Render database URL is stored as a service secret; retrieve it through the Render Dashboard without displaying it.
