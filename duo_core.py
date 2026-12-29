@@ -1023,6 +1023,10 @@ class SQLiteUsageGuard:
                 "SELECT COUNT(*) FROM usage_denials WHERE user_hash = ?",
                 (user_hash,),
             ).fetchone()[0]
+            suspension_count = connection.execute(
+                "SELECT COUNT(*) FROM usage_user_blocks WHERE user_hash = ?",
+                (user_hash,),
+            ).fetchone()[0]
             connection.execute(
                 "DELETE FROM usage_events WHERE user_hash = ?",
                 (user_hash,),
@@ -1032,11 +1036,15 @@ class SQLiteUsageGuard:
                 (user_hash,),
             )
             connection.execute(
+                "DELETE FROM usage_user_blocks WHERE user_hash = ?",
+                (user_hash,),
+            )
+            connection.execute(
                 "DELETE FROM usage_users WHERE user_hash = ?",
                 (user_hash,),
             )
             connection.execute("COMMIT")
-            return event_count + denial_count
+            return event_count + denial_count + suspension_count
         except Exception:
             try:
                 connection.execute("ROLLBACK")
