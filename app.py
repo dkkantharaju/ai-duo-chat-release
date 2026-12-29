@@ -1,3 +1,4 @@
+import logging
 import math
 import os
 import time
@@ -228,9 +229,15 @@ if st.session_state.pop("data_deletion_error", False):
 
 def delete_my_app_data(user_email, guard):
     """Run deletion in a Streamlit callback before session widgets are rebuilt."""
+    logger = logging.getLogger(__name__)
+    logger.info("App-data deletion callback started")
     deleted = delete_user_data_and_clear_session(
         guard, user_email, st.session_state
     )
+    if deleted:
+        logger.info("App-data deletion callback completed successfully")
+    else:
+        logger.error("App-data deletion callback failed; details are redacted")
     st.session_state["data_deletion_complete" if deleted else "data_deletion_error"] = True
 
 
