@@ -618,7 +618,9 @@ def test_delete_user_data_and_clear_session_clears_keys_and_history():
     assert "openai_api_key_input" not in state
     assert "gemini_api_key_input" not in state
     assert "history" not in state
-    assert "identity_email" not in state
+    # Keep identity stable through the callback rerun so the completion flag
+    # is not erased by the app's account-switch cleanup.
+    assert state["identity_email"] == "alice@example.com"
     assert state["keep"] == "unrelated"
 
 
