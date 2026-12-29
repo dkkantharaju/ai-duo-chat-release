@@ -266,11 +266,28 @@ def migrate_sqlite_to_postgres(
     with _postgres_connect(database_url) as connection:
         if not apply:
             target = _target_state(connection)
-            if target["schema_initialized"] and any(target["counts"].values()):
-                raise ValueError(
-                    "The PostgreSQL destination already contains usage records. "
-                    "Migration stopped without changing either database."
-                )
+            if target["schema_initialized"]:
+                existing_usage_counts = {
+                    table: count
+                    for table, count in target["counts"].items()
+                    if table != "usage_meta"
+                }
+                if any(existing_usage_counts.values()):
+                    raise ValueError(
+                        "The PostgreSQL destination already contains usage records. "
+                        "Migration stopped without changing either database."
+                    )
+                destination_meta_keys = {
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT meta_key FROM usage_meta"
+                    ).fetchall()
+                }
+                if destination_meta_keys - {"last_seen_epoch"}:
+                    raise ValueError(
+                        "The PostgreSQL destination contains additional usage metadata. "
+                        "Migration stopped without changing either database."
+                    )
             return {
                 "mode": "dry_run",
                 "source": source_info,
