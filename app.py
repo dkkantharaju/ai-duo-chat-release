@@ -1,3 +1,4 @@
+import math
 import os
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -105,6 +106,25 @@ if st.session_state.get("identity_email") != current_email:
     clear_user_session_state()
     st.session_state.identity_email = current_email
 
+# Streamlit preserves its identity cookie independently of the OIDC ID-token
+# lifetime. Reject missing, malformed, non-finite, or expired expiry claims and
+# clear the app session before asking Streamlit to remove the identity cookie.
+try:
+    token_expiry_valid = (
+        isinstance(token_expiry, (int, float))
+        and not isinstance(token_expiry, bool)
+        and math.isfinite(float(token_expiry))
+        and float(token_expiry) > time.time()
+    )
+except (OverflowError, TypeError, ValueError):
+    token_expiry_valid = False
+
+if not token_expiry_valid:
+    clear_user_session_state()
+    st.error("Your Google sign-in session has expired or is invalid. Please sign in again.")
+    st.logout()
+    st.stop()
+
 
 def clear_session_provider_credentials():
     """Clear user-supplied API keys from this signed-in session."""
@@ -125,7 +145,8 @@ if not is_authorized_identity(
     now=time.time(),
     access_mode=access_mode,
 ):
-    st.error("This Google account is not authorized for the AI Duo Chat beta, or its sign-in session has expired.")
+    clear_user_session_state()
+    st.error("This Google account is not authorized for the AI Duo Chat beta.")
     st.button("Sign out", on_click=sign_out_and_clear)
     st.stop()
 
