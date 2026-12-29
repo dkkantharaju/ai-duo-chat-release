@@ -25,7 +25,7 @@ Do not include live API keys, passwords, personal data, or private conversation 
 - Google OAuth client secret, Streamlit cookie secret, and allowlist belong in the Render secret file. Provider API keys are supplied by each user through password-type controls; do not configure shared provider keys as service environment variables.
 - User-supplied provider keys exist in active Streamlit session memory only. The application does not write them to the usage database, conversation history, or files, and its own logging does not intentionally log key values. Keys pass through the application server to the provider; the hosting operator could access them while a session is active. Users must trust the operator and revoke keys if they suspect exposure.
 - Provider API keys are cleared when the user signs out, when the Google identity changes, or when Clear API keys is selected.
-- The Privacy and data action transactionally deletes the user's HMAC-keyed usage profile and associated usage events, clears the current session keys/history, and signs the user out. It does not revoke provider-issued API keys or delete provider-side records or hosting logs; users must revoke API keys in their provider consoles if they suspect compromise.
+- The Privacy and data action transactionally deletes the user's HMAC-keyed usage profile, accepted events, denial telemetry and any suspension marker, clears the current session keys/history, and signs the user out. It does not revoke provider-issued API keys or delete provider-side records or hosting logs; users must revoke API keys in their provider consoles if they suspect compromise.
 
 ## Beta request limits and residual risks
 
