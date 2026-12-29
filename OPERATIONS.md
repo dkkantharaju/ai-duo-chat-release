@@ -99,7 +99,7 @@ The utility preserves HMAC identity hashes and event IDs; it does not need or re
 
 ### Current staging database constraint (verified 2026-12-29)
 
-The connected staging database is ai-duo-chat-release-gate3-db (dpg-dcpncgu8bjmc73f64q8g-a). It is a Render Free Postgres instance with a 1 GB limit and an expiry date of 2027-01-28. Render's Free Postgres plan does not provide managed backups, point-in-time recovery, or managed connection pooling. The currently configured IP allowlist has no entries, so direct external backup/restore access has not been verified. Do not claim backup/restore acceptance for this database.
+The connected staging database is ai-duo-chat-release-gate3-db (dpg-dcpncgu8bjmc73f64q8g-a). It is a Render Free Postgres instance with a 1 GB limit and an expiry date of 2027-01-28. Render's Free Postgres plan does not provide managed backups, point-in-time recovery, or managed connection pooling. The database IP allowlist currently contains only the three Render connector egress addresses (216.24.60.108/32, 216.24.60.109/32, and 216.24.60.110/32). The read-only Render database query tool can access the database through this path. This does not establish a pg_dump-capable operator workstation path or a separate-database restore path; neither has been validated. Do not claim backup/restore acceptance for this database.
 
 Before Gate 6 can pass for a release candidate, select one of these approved persistence arrangements:
 
