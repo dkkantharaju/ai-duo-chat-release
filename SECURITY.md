@@ -11,6 +11,13 @@ Please do not report exploitable vulnerabilities in public issues. Contact the r
 
 Do not include live API keys, passwords, personal data, or private conversation content in the report.
 
+## Repository secret scanning
+
+- Git history is scanned with Gitleaks on every branch push, pull request, and weekly scheduled run. The workflow checks out full history, pins the scanner action and scanner version, uses read-only repository permissions, and redacts matched values.
+- A scanner finding fails the workflow. Review only the redacted rule, file, line, and commit metadata; never copy matched credential values into issues, logs, or chat.
+- The only current historical exception is a malformed, static bearer-token fixture in `tests/test_secret_redaction.py` from commit `c88c285b710be98b3dc45b03756fee39c8124e2f`. The exception is scoped to that exact commit, path, rule, and line in `.gitleaksignore`. The current fixture is explicitly synthetic and annotated inline. Do not broaden this exception to a path, rule, or directory.
+- Treat every future finding as untrusted until reviewed. If a real credential is identified, revoke or rotate it with its provider immediately, investigate exposure, and plan any history cleanup separately; a clean current tree does not erase a credential previously exposed in Git history.
+
 ## Authentication and authorization
 
 - The hosted beta uses Google OpenID Connect (OIDC) through Streamlit authentication.
