@@ -8,7 +8,7 @@ from openai import OpenAI
 from google import genai
 from google.genai import types
 
-from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, is_admin_identity, validate_access_configuration, validate_oidc_configuration, reserve_provider_call_safely, clear_provider_credentials, delete_user_data_and_clear_session
+from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, is_admin_identity, validate_access_configuration, validate_oidc_configuration, reserve_provider_call_safely, clear_provider_credentials, delete_user_data_and_clear_session, validate_chat_prompt
 from postgres_usage import PostgresUsageGuard
 
 # ---------------- PAGE SETTINGS ----------------
@@ -462,13 +462,14 @@ for item in st.session_state.history:
 prompt = st.chat_input("Ask both AI assistants...")
 
 if prompt:
-    if not openai_key and not gemini_key:
-        st.error("Enter at least one provider API key in AI Settings before submitting a question.")
+    # Validate untrusted input before consuming quota or sending it to a provider.
+    prompt_is_valid, prompt, validation_error = validate_chat_prompt(prompt)
+    if not prompt_is_valid:
+        st.error(validation_error)
         st.stop()
 
-    # Reject oversized input before consuming an application-wide turn.
-    if len(prompt) > 12000:
-        st.error("Question is too long. Limit it to 12,000 characters.")
+    if not openai_key and not gemini_key:
+        st.error("Enter at least one provider API key in AI Settings before submitting a question.")
         st.stop()
 
     # Apply per-user and application-wide limits before any provider request.

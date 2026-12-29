@@ -10,6 +10,28 @@ OPENAI_MISSING = "OpenAI API key is missing."
 GEMINI_MISSING = "Gemini API key is missing."
 EMPTY_RESPONSE = "Empty response."
 
+
+MAX_CHAT_PROMPT_CHARS = 12000
+
+
+def validate_chat_prompt(value):
+    """Validate and normalize untrusted chat input before reserving usage or calling providers."""
+    import unicodedata
+
+    if not isinstance(value, str):
+        return False, "", "Question must be plain text."
+    prompt = value.strip()
+    if not prompt:
+        return False, "", "Enter a question before submitting."
+    if len(prompt) > MAX_CHAT_PROMPT_CHARS:
+        return False, "", f"Question is too long. Limit it to {MAX_CHAT_PROMPT_CHARS:,} characters."
+    if any(
+        unicodedata.category(char) == "Cc" and char not in "\r\n\t"
+        for char in prompt
+    ):
+        return False, "", "Question contains unsupported control characters. Remove them and try again."
+    return True, prompt, ""
+
 # Hard output-token ceilings reduce per-request output cost. Provider prices and
 # input-token costs still vary; these are not currency-denominated spending caps.
 MAX_PROVIDER_OUTPUT_TOKENS = 1200
