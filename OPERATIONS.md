@@ -282,7 +282,55 @@ Run these checks on staging first and record date, commit, app version, and resu
 - [ ] Rate-limit events are reviewed for false positives before enforcing challenges or blocks.
 - [ ] An operator can inspect security events, restore a database backup, suspend an account, and contact users through a documented support channel.
 
-## 7. Release gates
+## 7. Gate 8 — monitoring, incident response and user support
+
+This is the minimum operator procedure for the restricted beta. It is a runbook, not evidence that monitoring integrations or a staffed support channel are already deployed. Gate 8 remains open until an owner and backup operator rehearse the procedure on staging and record the outcome.
+
+### Routine monitoring
+
+At the start and end of each operating day, the designated operator should:
+
+1. Check Render service health, recent deploy events, restart history, and application logs for startup failures, repeated exceptions, database connectivity errors, and unexpected restarts.
+2. Review the admin usage dashboard for sudden increases in chat turns, provider-call reservations, denials, or unexpected active profiles. Treat the dashboard as app-level usage telemetry only; it is not network, device, bot, or provider-billing monitoring.
+3. Review GitHub Actions for the latest branch commit. A successful CI run does not prove hosted runtime health.
+4. Check provider account usage and billing directly in the provider consoles. Application request ceilings are not monetary spend caps.
+5. Record the review date, operator, branch/commit, observed anomalies, and follow-up owner in the private operations log. Do not copy API keys, OAuth secrets, prompts, responses, raw user emails, or database URLs into the log.
+
+### Incident classification and first response
+
+| Severity | Examples | Initial response |
+|---|---|---|
+| SEV-1 — security or data exposure | Suspected credential disclosure, unauthorized admin access, cross-user data exposure, database compromise | Restrict access or suspend the affected account/service; preserve relevant metadata; notify the owner immediately; rotate/revoke affected credentials through their provider consoles. |
+| SEV-2 — service or integrity failure | Database unavailable, quota controls bypassed, repeated failed sign-ins, data deletion not completing | Keep invite-only access; stop risky changes; capture timestamps and redacted error metadata; investigate before restoring normal access. |
+| SEV-3 — limited degradation | One provider unavailable, isolated timeout, UI issue with no evidence of data exposure | Record provider/status/error category, check provider status and quotas, communicate temporary limitation, and avoid repeated paid retries. |
+
+### Incident handling checklist
+
+1. **Declare and assign:** record incident ID, UTC start time, reporter, severity, incident lead, and affected service/commit.
+2. **Contain:** keep public registration disabled. For suspected account abuse, use the existing admin suspension control. For suspected provider-key exposure, tell the affected user to revoke the key in the provider console. Do not paste credentials into tickets or chat.
+3. **Preserve evidence:** retain only necessary, access-controlled, redacted Render/GitHub metadata and timestamps. Do not export prompts, responses, raw emails, or secrets as routine incident evidence. Restrict access to any database backup.
+4. **Diagnose:** compare the event with deployment history, app logs, admin usage telemetry, database health, provider status and provider billing. Distinguish an app failure from provider quota/capacity errors.
+5. **Recover safely:** use the last known-good branch/commit and the documented database recovery procedure. Restore databases only into a separate target first; never experiment against the active database. Do not deploy, change production settings, or spend money without owner approval.
+6. **Communicate:** use the approved support channel to acknowledge the impact, state known facts and next update time, and avoid promising a recovery time that has not been verified.
+7. **Close and learn:** record impact, timeline, root cause, data/credential exposure assessment, recovery evidence, user communication, and preventive action. Rotate any credential suspected of exposure and verify the replacement without disclosing it.
+
+### User support and escalation
+
+Before any public preview, the owner must designate a monitored support contact and a backup operator, publish the support route in the app or its landing page, define expected response hours, and test that a user can submit a report and receive an acknowledgement. The support route must not ask users to send provider API keys, passwords, OAuth tokens, or private conversation content. Until this exists, support readiness is not met and public registration must remain disabled.
+
+### Staging rehearsal record
+
+Complete this record during an owner-approved staging exercise; do not mark it complete from a documentation or CI test alone:
+
+- [ ] Named incident lead and backup operator confirmed.
+- [ ] Support contact and response hours published and tested.
+- [ ] Simulated provider outage triaged without repeated API calls or credential disclosure.
+- [ ] Simulated suspicious account suspended and restored by an authorized admin.
+- [ ] Redacted incident evidence captured without secrets or conversation content.
+- [ ] Recovery and user-notification steps rehearsed; outcome and follow-up actions recorded.
+- [ ] Owner reviewed and accepted the rehearsal evidence.
+
+## 8. Release gates
 
 Do not call the app ready for unrestricted public launch until all of the following are complete:
 
