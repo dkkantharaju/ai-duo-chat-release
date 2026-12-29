@@ -191,6 +191,14 @@ def _ensure_target_schema(connection):
         connection.execute(statement)
 
 
+def _executemany(connection, statement: str, rows):
+    """Bulk insert with Psycopg 3's cursor-level executemany API."""
+    if not rows:
+        return
+    with connection.cursor() as cursor:
+        cursor.executemany(statement, rows)
+
+
 def _target_state(connection) -> dict:
     exists = {
         row[0]
@@ -341,7 +349,7 @@ def migrate_sqlite_to_postgres(
             meta = rows["usage_meta"]
 
             if users:
-                connection.executemany(
+                _executemany(connection,
                     """
                     INSERT INTO usage_users(user_hash, created_at, last_seen_at)
                     VALUES (%s, %s, %s)
