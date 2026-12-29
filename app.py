@@ -70,7 +70,7 @@ except ValueError as exc:
     st.stop()
 
 if not bool(get_claim("is_logged_in", False)):
-    clear_user_session_state()
+    clear_user_session_state(st.session_state)
     if access_mode == "invite_only":
         st.info("AI Duo Chat is currently an invite-only beta. Sign in with an approved Google account to continue.")
     else:
@@ -90,7 +90,7 @@ current_email = (
     else ""
 )
 if st.session_state.get("identity_email") != current_email:
-    clear_user_session_state()
+    clear_user_session_state(st.session_state)
     st.session_state.identity_email = current_email
 
 # Streamlit preserves its identity cookie independently of the OIDC ID-token
@@ -107,7 +107,7 @@ except (OverflowError, TypeError, ValueError):
     token_expiry_valid = False
 
 if not token_expiry_valid:
-    clear_user_session_state()
+    clear_user_session_state(st.session_state)
     st.error("Your Google sign-in session has expired or is invalid. Please sign in again.")
     st.logout()
     st.stop()
@@ -120,7 +120,7 @@ def clear_session_provider_credentials():
 
 def sign_out_and_clear():
     """Clear user-owned API keys and session data before ending sign-in."""
-    clear_user_session_state()
+    clear_user_session_state(st.session_state)
     st.logout()
 
 
@@ -132,7 +132,7 @@ if not is_authorized_identity(
     now=time.time(),
     access_mode=access_mode,
 ):
-    clear_user_session_state()
+    clear_user_session_state(st.session_state)
     st.error("This Google account is not authorized for the AI Duo Chat beta.")
     st.button("Sign out", on_click=sign_out_and_clear)
     st.stop()
