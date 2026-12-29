@@ -734,12 +734,14 @@ def test_sqlite_usage_guard_deletes_denial_events_with_user_data(tmp_path):
     )
     assert guard.reserve_chat_turn("alice@example.com")[0]
     assert not guard.reserve_chat_turn("alice@example.com")[0]
+    assert guard.set_user_suspended("alice@example.com", True)
 
     deleted = guard.delete_user_data("alice@example.com")
-    assert deleted == 2  # one accepted reservation and one denial
+    assert deleted == 3  # one accepted reservation, one denial and one suspension
 
     with sqlite3.connect(database) as connection:
         assert connection.execute("SELECT COUNT(*) FROM usage_denials").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM usage_user_blocks").fetchone()[0] == 0
 
 
 def test_sqlite_admin_snapshot_rejects_invalid_windows(tmp_path):
