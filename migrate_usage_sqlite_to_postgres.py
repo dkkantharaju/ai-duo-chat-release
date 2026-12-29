@@ -298,6 +298,17 @@ def migrate_sqlite_to_postgres(
                     "The PostgreSQL destination already contains usage records. "
                     "Migration stopped without modifying existing records."
                 )
+            destination_meta_keys = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT meta_key FROM usage_meta"
+                ).fetchall()
+            }
+            if destination_meta_keys - {"last_seen_epoch"}:
+                raise ValueError(
+                    "The PostgreSQL destination contains additional usage metadata. "
+                    "Migration stopped without modifying existing records."
+                )
 
             users = rows["usage_users"]
             blocks = rows["usage_user_blocks"]
@@ -341,15 +352,16 @@ def migrate_sqlite_to_postgres(
                     denials,
                 )
 
-            last_seen = int(source_info["last_seen_epoch"])
-            connection.execute(
-                """
-                UPDATE usage_meta
-                SET meta_value = GREATEST(meta_value, %s)
-                WHERE meta_key = 'last_seen_epoch'
-                """,
-                (last_seen,),
-            )
+            for meta_key, meta_value in meta:
+                connection.execute(
+                    """
+                    INSERT INTO usage_meta(meta_key, meta_value)
+                    VALUES (%s, %s)
+                    ON CONFLICT (meta_key) DO UPDATE SET
+                        meta_value = GREATEST(usage_meta.meta_value, excluded.meta_value)
+                    """,
+                    (meta_key, meta_value),
+                )
             for table, column in (
                 ("usage_events", "event_id"),
                 ("usage_denials", "denial_id"),
@@ -372,7 +384,7 @@ def migrate_sqlite_to_postgres(
                 for table in TABLES
             }
             expected = {table: len(rows[table]) for table in TABLES}
-            for table in ("usage_users", "usage_user_blocks", "usage_events", "usage_denials"):
+            for table in TABLES:
                 if final_counts[table] != expected[table]:
                     raise RuntimeError(
                         f"Post-migration row count mismatch for {table}; transaction rolled back."
