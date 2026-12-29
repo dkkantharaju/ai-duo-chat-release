@@ -311,6 +311,15 @@ def _completed_response_text(response, provider):
     return answer.strip() if isinstance(answer, str) and answer.strip() else EMPTY_RESPONSE
 
 
+def _provider_http_status(exc):
+    """Return a numeric HTTP status when the SDK exposes one."""
+    for attribute in ("status_code", "code"):
+        value = getattr(exc, attribute, None)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+    return None
+
+
 def request_openai(client, model, prompt):
     if client is None:
         return OPENAI_MISSING
@@ -323,7 +332,28 @@ def request_openai(client, model, prompt):
         return _completed_response_text(response, "OpenAI")
     except Exception as exc:
         detail = _safe_provider_error(exc)
-        return f"OpenAI request failed: {detail}. Check the API key, model access, and billing or rate limits."
+        status = _provider_http_status(exc)
+        error_type = type(exc).__name__.casefold()
+        if status == 401:
+            return f"OpenAI authentication failed (HTTP 401): {detail}. Check the API key."
+        if status == 403:
+            return f"OpenAI access denied (HTTP 403): {detail}. Check account and model permissions."
+        if status == 429:
+            return (
+                f"OpenAI quota or rate limit reached (HTTP 429): {detail}. "
+                "No automatic retry was sent."
+            )
+        if status is not None and status >= 500:
+            return (
+                f"OpenAI service is temporarily unavailable (HTTP {status}): {detail}. "
+                "No automatic retry was sent."
+            )
+        if "timeout" in error_type or status == 408:
+            return f"OpenAI request timed out: {detail}. No automatic retry was sent."
+        return (
+            f"OpenAI request failed: {detail}. "
+            "Check the API key, model access, network connection, and billing or rate limits."
+        )
 
 
 def request_gemini(client, model, prompt):
@@ -348,26 +378,34 @@ def request_gemini(client, model, prompt):
         return result
     except Exception as exc:
         detail = _safe_provider_error(exc)
-        status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
-        error_type = type(exc).__name__.lower()
+        status = _provider_http_status(exc)
+        error_type = type(exc).__name__.casefold()
         elapsed_ms = int((time.monotonic() - started) * 1000)
+        # Provider exception messages may echo prompt fragments or personal
+        # data. Keep logs to stable metadata; never log provider-supplied text.
         logger.warning(
-            "Gemini request failed after one API attempt (elapsed_ms=%d, error=%s)",
+            "Gemini request failed after one API attempt "
+            "(elapsed_ms=%d, error_type=%s, http_status=%s)",
             elapsed_ms,
-            detail,
+            type(exc).__name__,
+            status,
         )
+        if status == 401:
+            return f"Gemini authentication failed (HTTP 401): {detail}. Check the API key."
+        if status == 403:
+            return f"Gemini access denied (HTTP 403): {detail}. Check project and model permissions."
         if status == 429:
             return (
                 f"Gemini quota or rate limit reached (HTTP 429): {detail}. "
                 "Check this model's project quota at https://aistudio.google.com/rate-limit. "
                 "No automatic retry was sent."
             )
-        if status == 503 or (isinstance(status, int) and status >= 500):
+        if status is not None and status >= 500:
             return (
                 f"Gemini service is temporarily unavailable (HTTP {status}): {detail}. "
                 "Only one API attempt was made to preserve your quota. Try again later."
             )
-        if "timeout" in error_type:
+        if "timeout" in error_type or status == 408:
             return (
                 f"Gemini request timed out after one API attempt: {detail}. "
                 "No automatic retry was sent."
@@ -393,6 +431,8 @@ def provider_result_status(provider, result):
         return "Not configured" if "api key is missing" in lowered else "Failed"
     failure_markers = (
         "request failed",
+        "authentication failed",
+        "access denied",
         "quota or rate limit reached",
         "service is temporarily unavailable",
         "failed unexpectedly",
