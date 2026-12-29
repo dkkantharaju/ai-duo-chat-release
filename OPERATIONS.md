@@ -89,7 +89,7 @@ The utility preserves HMAC identity hashes and event IDs; it does not need or re
 
 For IP-based edge protection, use a custom hostname routed through a trusted proxy/WAF. The existing `onrender.com` hostname alone is not your Cloudflare-controlled zone.
 
-Suggested Cloudflare/Render sequence:
+Suggested Cloudflare/Render sequence (see [Render custom-domain instructions](https://render.com/docs/custom-domains), [Render's Cloudflare DNS guide](https://render.com/docs/configure-cloudflare-dns), and [Cloudflare's Render O2O guide](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/saas-customers/provider-guides/render/)):
 
 1. Add a custom hostname to the Render web service.
 2. In Cloudflare DNS, create the proxied CNAME targeting the Render service's `onrender.com` hostname; use the Render/Cloudflare Origin-to-Origin (O2O) path supported for Render.
@@ -101,9 +101,9 @@ Suggested Cloudflare/Render sequence:
 8. Avoid enabling broad Bot Fight Mode before a compatibility test. Cloudflare warns that broad bot challenges can affect API or mobile traffic.
 9. Confirm that the origin is actually protected against direct bypass. Merely seeing a Cloudflare source address does not authenticate traffic to your zone; use Render's supported O2O configuration and follow Cloudflare's origin-authentication guidance.
 
-Cloudflare rate limits are a mitigation layer, not a precise billing or request-count guarantee. IP-based counters can group multiple legitimate users behind one NAT. Tune them using observed traffic, and combine with the application's verified Google identity controls and request counters.
+Start with [Cloudflare's rate-limiting guidance](https://developers.cloudflare.com/waf/rate-limiting-rules/) and [best practices](https://developers.cloudflare.com/waf/rate-limiting-rules/best-practices/). Cloudflare rate limits are a mitigation layer, not a precise billing or request-count guarantee. IP-based counters can group multiple legitimate users behind one NAT. Tune them using observed traffic, and combine with the application's verified Google identity controls and request counters.
 
-Do not read `st.context.ip_address` or a user-supplied forwarding header as a security identity inside this application. Only add app-side IP logic after the reverse-proxy trust chain is explicitly designed and verified.
+Do not read `st.context.ip_address` or a user-supplied forwarding header as a security identity inside this application. Cloudflare specifically recommends authenticating the Cloudflare-to-origin connection before relying on visitor-IP headers; see [Cloudflare's HTTP header trust guidance](https://developers.cloudflare.com/fundamentals/reference/http-headers/). Only add app-side IP logic after the reverse-proxy trust chain is explicitly designed and verified.
 
 ## 5. Hosted acceptance checklist
 
