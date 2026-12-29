@@ -97,6 +97,10 @@ def test_usage_migration_dry_run_apply_and_refuse_nonempty_destination(tmp_path)
     assert any(row["reason"] == "account_suspended" for row in snapshot["denial_reasons"])
     assert all("@" not in row["user_id"] for row in snapshot["top_users"])
 
+    # Serial sequences must continue after IDs have been copied.
+    carol = f"migration-carol-{uuid4().hex}@example.test"
+    assert migrated.reserve_chat_turn(carol)[0]
+
     with pytest.raises(ValueError, match="already contains usage records"):
         migrate_sqlite_to_postgres(
             str(source_path),
@@ -181,11 +185,12 @@ def test_migration_supports_legacy_sqlite_schema_without_blocks_or_attempt_count
         )
 
     identity_secret = "legacy-migration-test-secret-at-least-32-bytes"
-    PostgresUsageGuard(database_url, identity_secret=identity_secret)
 
     preview = migrate_sqlite_to_postgres(
         str(source_path), database_url, apply=False
     )
+    assert preview["target"]["schema_initialized"] is False
+    assert preview["destination_writes"] == 0
     assert preview["rows_to_copy"]["usage_user_blocks"] == 0
     assert preview["rows_to_copy"]["usage_denials"] == 1
 
