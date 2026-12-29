@@ -48,6 +48,20 @@ def get_claim(name, default=None):
         return getattr(st.user, name, default)
 
 
+def clear_user_session_state():
+    """Clear app-owned account data before logout or account reauthentication."""
+    clear_provider_credentials(st.session_state)
+    for field in (
+        "history",
+        "identity_email",
+        "admin_account_email",
+        "confirm_data_deletion",
+        "data_deletion_complete",
+        "data_deletion_error",
+    ):
+        st.session_state.pop(field, None)
+
+
 auth_config = get_auth_config()
 if not validate_oidc_configuration(auth_config):
     st.error(
@@ -68,6 +82,7 @@ except ValueError as exc:
     st.stop()
 
 if not bool(get_claim("is_logged_in", False)):
+    clear_user_session_state()
     if access_mode == "invite_only":
         st.info("AI Duo Chat is currently an invite-only beta. Sign in with an approved Google account to continue.")
     else:
@@ -79,6 +94,17 @@ current_email = get_claim("email", "")
 email_verified = get_claim("email_verified", False)
 token_expiry = get_claim("exp")
 
+# Clear the previous account's session before authorization or suspension gates.
+# This also handles newly selected identities that are rejected or suspended.
+current_email = (
+    current_email.strip().casefold()
+    if isinstance(current_email, str)
+    else ""
+)
+if st.session_state.get("identity_email") != current_email:
+    clear_user_session_state()
+    st.session_state.identity_email = current_email
+
 
 def clear_session_provider_credentials():
     """Clear user-supplied API keys from this signed-in session."""
@@ -87,10 +113,7 @@ def clear_session_provider_credentials():
 
 def sign_out_and_clear():
     """Clear user-owned API keys and session data before ending sign-in."""
-    clear_session_provider_credentials()
-    st.session_state.pop("history", None)
-    st.session_state.pop("identity_email", None)
-    st.session_state.pop("admin_account_email", None)
+    clear_user_session_state()
     st.logout()
 
 
@@ -274,14 +297,6 @@ if is_admin:
                             st.error("The account status could not be updated.")
 
 
-# A browser session can change Google accounts. Never carry one user's chat history
-# into another user's session.
-if st.session_state.get("identity_email") != current_email:
-    st.session_state.history = []
-    clear_provider_credentials(st.session_state)
-    st.session_state.pop("admin_account_email", None)
-    st.session_state.identity_email = current_email
-
 st.sidebar.button("Sign out", on_click=sign_out_and_clear)
 
 # ---------------- SESSION HISTORY ----------------
@@ -318,7 +333,8 @@ with st.sidebar:
             "AI Duo Chat keeps recent conversation and API keys in your active session only. It stores a keyed usage record for rate limiting. Deleting app data removes that usage record and its events, clears this session, and signs you out. It does not revoke API keys at OpenAI or Google."
         )
         confirm_data_deletion = st.checkbox(
-            "I understand this deletes my AI Duo Chat usage record and current session data."
+            "I understand this deletes my AI Duo Chat usage record and current session data.",
+            key="confirm_data_deletion",
         )
         st.button(
             "Delete my AI Duo Chat data and sign out",
