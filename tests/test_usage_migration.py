@@ -119,3 +119,87 @@ def test_migration_inspection_rejects_non_sqlite_files(tmp_path):
             "postgresql://not-used@example.test/unused",
             apply=False,
         )
+
+@pytest.mark.skipif(
+    not os.environ.get("TEST_POSTGRES_URL"),
+    reason="TEST_POSTGRES_URL is not configured",
+)
+def test_migration_supports_legacy_sqlite_schema_without_blocks_or_attempt_count(tmp_path):
+    import sqlite3
+    import time
+
+    database_url = _isolated_postgres_schema(os.environ["TEST_POSTGRES_URL"])
+    source_path = Path(tmp_path) / "legacy-usage.sqlite3"
+    user_hash = "a" * 64
+    now = int(time.time())
+
+    with sqlite3.connect(source_path) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE usage_users (
+                user_hash TEXT PRIMARY KEY,
+                created_at INTEGER NOT NULL,
+                last_seen_at INTEGER NOT NULL
+            );
+            CREATE TABLE usage_events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_hash TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                provider TEXT,
+                created_at INTEGER NOT NULL,
+                utc_day INTEGER NOT NULL
+            );
+            CREATE TABLE usage_denials (
+                denial_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_hash TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                provider TEXT,
+                denial_code TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE usage_meta (
+                meta_key TEXT PRIMARY KEY,
+                meta_value INTEGER NOT NULL
+            );
+            """
+        )
+        connection.execute(
+            "INSERT INTO usage_users VALUES (?, ?, ?)",
+            (user_hash, now, now),
+        )
+        connection.execute(
+            "INSERT INTO usage_events VALUES (1, ?, 'chat_turn', NULL, ?, ?)",
+            (user_hash, now, now // 86400),
+        )
+        connection.execute(
+            "INSERT INTO usage_denials VALUES (1, ?, 'chat_turn', NULL, 'user_daily_limit', ?)",
+            (user_hash, now),
+        )
+        connection.execute(
+            "INSERT INTO usage_meta VALUES ('last_seen_epoch', ?)",
+            (now,),
+        )
+
+    identity_secret = "legacy-migration-test-secret-at-least-32-bytes"
+    PostgresUsageGuard(database_url, identity_secret=identity_secret)
+
+    preview = migrate_sqlite_to_postgres(
+        str(source_path), database_url, apply=False
+    )
+    assert preview["rows_to_copy"]["usage_user_blocks"] == 0
+    assert preview["rows_to_copy"]["usage_denials"] == 1
+
+    result = migrate_sqlite_to_postgres(
+        str(source_path), database_url, apply=True
+    )
+    assert result["mode"] == "applied"
+    assert result["rows_copied"]["usage_denials"] == 1
+
+    target = PostgresUsageGuard(database_url, identity_secret=identity_secret)
+    snapshot = target.admin_usage_snapshot(hours=1, top_n=10)
+    assert snapshot["chat_turns"] == 1
+    assert snapshot["denied_attempts"] == 1
+    assert snapshot["denial_reasons"] == [
+        {"reason": "user_daily_limit", "count": 1}
+    ]
+
