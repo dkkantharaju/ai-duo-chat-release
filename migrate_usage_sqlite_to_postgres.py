@@ -349,7 +349,8 @@ def migrate_sqlite_to_postgres(
             meta = rows["usage_meta"]
 
             if users:
-                _executemany(connection,
+                _executemany(
+                    connection,
                     """
                     INSERT INTO usage_users(user_hash, created_at, last_seen_at)
                     VALUES (%s, %s, %s)
@@ -357,7 +358,8 @@ def migrate_sqlite_to_postgres(
                     users,
                 )
             if blocks:
-                connection.executemany(
+                _executemany(
+                    connection,
                     """
                     INSERT INTO usage_user_blocks(user_hash, blocked_at)
                     VALUES (%s, %s)
