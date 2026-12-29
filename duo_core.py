@@ -3,6 +3,8 @@ import logging
 import threading
 import time
 from collections import deque
+from collections.abc import Mapping
+from urllib.parse import urlsplit
 
 OPENAI_MISSING = "OpenAI API key is missing."
 GEMINI_MISSING = "Gemini API key is missing."
@@ -71,6 +73,76 @@ def validate_access_configuration(access_mode_value, allowed_emails_value, admin
         raise ValueError("Invite-only mode requires between 1 and 50 ALLOWED_EMAILS.")
 
     return access_mode, allowed_emails, admin_emails
+
+
+def validate_oidc_configuration(auth_config):
+    """Validate the Google OIDC settings required before showing the sign-in flow.
+
+    HTTPS is required for hosted redirect URIs. Plain HTTP is permitted only
+    for loopback development hosts (localhost, IPv4 loopback, or IPv6 loopback).
+    """
+    if not isinstance(auth_config, Mapping):
+        return False
+
+    required_fields = (
+        "redirect_uri",
+        "cookie_secret",
+        "client_id",
+        "client_secret",
+        "server_metadata_url",
+    )
+    if any(
+        not isinstance(auth_config.get(field), str)
+        or not auth_config.get(field, "").strip()
+        for field in required_fields
+    ):
+        return False
+
+    cookie_secret = auth_config["cookie_secret"]
+    if len(cookie_secret) < 32:
+        return False
+
+    try:
+        redirect = urlsplit(auth_config["redirect_uri"].strip())
+        metadata = urlsplit(auth_config["server_metadata_url"].strip())
+        redirect_host = (redirect.hostname or "").casefold()
+        metadata_host = (metadata.hostname or "").casefold()
+        redirect_port = redirect.port
+        metadata_port = metadata.port
+    except ValueError:
+        return False
+
+    if (
+        not redirect_host
+        or any(char.isspace() for char in redirect.netloc)
+        or redirect.username is not None
+        or redirect.password is not None
+        or redirect.path != "/oauth2callback"
+        or redirect.query
+        or redirect.fragment
+        or (redirect_port is not None and not 1 <= redirect_port <= 65535)
+    ):
+        return False
+
+    hosted_https = redirect.scheme == "https"
+    local_http = (
+        redirect.scheme == "http"
+        and redirect_host in {"localhost", "127.0.0.1", "::1"}
+    )
+    if not (hosted_https or local_http):
+        return False
+
+    return (
+        metadata.scheme == "https"
+        and metadata_host == "accounts.google.com"
+        and metadata.path == "/.well-known/openid-configuration"
+        and not metadata.username
+        and not metadata.password
+        and not metadata.query
+        and not metadata.fragment
+        and (metadata_port is None or metadata_port == 443)
+        and not any(char.isspace() for char in metadata.netloc)
+    )
 
 
 def is_authorized_identity(email, email_verified, expires_at, allowed_emails, now=None, access_mode="invite_only"):
