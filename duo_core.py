@@ -196,13 +196,22 @@ def delete_user_data_and_clear_session(usage_guard, user_email, session_state):
         return False
     try:
         usage_guard.delete_user_data(user_email)
-    except Exception:
+    except Exception as exc:
+        # Never log the exception message: database drivers may include
+        # connection details. The exception class is enough to classify it.
+        logging.getLogger(__name__).error(
+            "Usage data deletion failed (error_type=%s)",
+            type(exc).__name__,
+        )
         clear_provider_credentials(session_state)
         return False
 
     clear_provider_credentials(session_state)
     session_state.pop("history", None)
-    session_state.pop("identity_email", None)
+    # Retain the identity marker until app.py consumes data_deletion_complete.
+    # Removing it here makes the next rerun treat the same user as a new
+    # identity; clear_user_session_state then erases the completion flag
+    # before the app can show success and call st.logout().
     return True
 
 
