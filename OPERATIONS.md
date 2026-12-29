@@ -195,6 +195,8 @@ The result must be exactly ok. Restore only to a separate test path first, then 
 
 
 
+## 5. Put a trusted edge in front of Render
+
 For IP-based edge protection, use a custom hostname routed through a trusted proxy/WAF. The existing `onrender.com` hostname alone is not your Cloudflare-controlled zone.
 
 Suggested Cloudflare/Render sequence (see [Render custom-domain instructions](https://render.com/docs/custom-domains), [Render's Cloudflare DNS guide](https://render.com/docs/configure-cloudflare-dns), and [Cloudflare's Render O2O guide](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/saas-customers/provider-guides/render/)):
