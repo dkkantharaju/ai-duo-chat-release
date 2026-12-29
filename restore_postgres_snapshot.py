@@ -212,7 +212,11 @@ def restore_to_database(database_url: str, doc: dict) -> dict:
     target_name = parsed.path.lstrip("/").split("?", 1)[0]
     if target_name == doc.get("source_database"):
         raise RuntimeError("Refusing restore: target database name matches the source.")
-    with psycopg.connect(database_url, connect_timeout=10) as connection:
+    # Supabase shared Session pooler connections must use TLS. Enforce it
+    # through psycopg so the connection URI need not carry an sslmode query.
+    with psycopg.connect(
+        database_url, connect_timeout=10, sslmode="require"
+    ) as connection:
         return restore_snapshot(connection, doc)
 
 

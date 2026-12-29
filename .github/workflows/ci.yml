@@ -91,24 +91,39 @@ jobs:
           set +x
           python - <<'PY'
           import os
-          from urllib.parse import parse_qs, urlsplit
+          from urllib.parse import urlsplit
 
-          url = urlsplit(os.environ.get("AI_DUO_RESTORE_DATABASE_URL", ""))
+          raw_url = os.environ.get("AI_DUO_RESTORE_DATABASE_URL", "")
           expected_user = "postgres.elqdqwhxibjlhumsstpg"
-          query = parse_qs(url.query)
-          if (
-              url.scheme not in {"postgres", "postgresql"}
-              or not url.hostname
-              or not url.hostname.endswith(".pooler.supabase.com")
-              or url.username != expected_user
-              or url.port != 5432
-              or url.path != "/postgres"
-              or "require" not in query.get("sslmode", [])
-          ):
+          try:
+              url = urlsplit(raw_url)
+              checks = {
+                  "PostgreSQL URL scheme": url.scheme in {"postgres", "postgresql"},
+                  "Supabase shared pooler host": bool(
+                      url.hostname and url.hostname.endswith(".pooler.supabase.com")
+                  ),
+                  "project-specific pooler username": url.username == expected_user,
+                  "Session pooler port 5432": url.port == 5432,
+                  "postgres database path": url.path == "/postgres",
+              }
+          except ValueError:
               raise SystemExit(
-                  "Target must be the isolated Gate 6 Supabase project's IPv4 session-pooler URL (port 5432, SSL required)."
+                  "Database URL could not be parsed. Copy the Session pooler URI again "
+                  "and percent-encode reserved characters in the database password."
               )
-          print("Isolated Gate 6 Supabase session-pooler endpoint verified.")
+
+          failed = [name for name, passed in checks.items() if not passed]
+          if failed:
+              raise SystemExit(
+                  "Database URL validation failed for: " + ", ".join(failed)
+                  + ". Copy the URI directly from Supabase Connect > Session pooler; "
+                    "do not use Direct or Transaction pooler. Percent-encode reserved "
+                    "characters in the password."
+              )
+          print(
+              "Isolated Gate 6 Supabase Session pooler target verified. "
+              "TLS will be enforced by the restore client."
+          )
           PY
       - name: Restore and verify the encrypted snapshot
         env:
