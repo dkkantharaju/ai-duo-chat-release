@@ -7,7 +7,7 @@ from duo_core import _safe_provider_error, request_gemini
 def test_provider_error_redacts_common_and_named_credentials():
     google_key = "AIzaSyD" + "x" * 30
     openai_key = "sk-proj-" + "y" * 32
-    bearer_token = "eyJhbGciOiJIUzI1NiJ9.secret.signature"
+    bearer_token = "synthetic-test-bearer-value-not-a-jwt"  # gitleaks:allow  # Static sanitizer fixture; not a credential.
     custom_key = "custom-provider-secret-123456"
     client_secret = "oauth-client-secret-123456"
 
