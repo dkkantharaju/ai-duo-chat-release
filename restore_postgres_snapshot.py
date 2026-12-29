@@ -216,6 +216,16 @@ def restore_to_database(database_url: str, doc: dict) -> dict:
         return restore_snapshot(connection, doc)
 
 
+def get_restore_passphrase() -> str:
+    """Read a CI-injected passphrase or prompt securely for local use."""
+    configured = os.environ.get("AI_DUO_RESTORE_PASSPHRASE")
+    if configured is not None:
+        if not configured:
+            raise ValueError("AI_DUO_RESTORE_PASSPHRASE must not be empty.")
+        return configured
+    return getpass.getpass("Backup passphrase: ")
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("Usage: python restore_postgres_snapshot.py <encrypted-backup.aes>")
@@ -229,7 +239,7 @@ def main() -> int:
         print("AI_DUO_RESTORE_DATABASE_URL is not a valid PostgreSQL URL.")
         return 2
 
-    passphrase = getpass.getpass("Backup passphrase: ")
+    passphrase = get_restore_passphrase()
     doc = decrypt_snapshot(Path(sys.argv[1]), passphrase)
     result = restore_to_database(database_url, doc)
     print("Restore completed and row counts verified.")

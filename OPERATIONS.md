@@ -140,6 +140,19 @@ A one-off encrypted application-data snapshot was captured from the active Rende
 
 The initial artifact was re-encrypted after its passphrase had been exposed. The rotated file and checksum are stored in the user's private ChatGPT Library under `/AI Duo Chat Backups/`; the fresh passphrase is stored separately in Supabase Vault (secret name `ai_duo_chat_gate6_backup_passphrase`) in the isolated Gate 6 restore-test project. The owner must copy the passphrase into an independent password manager and download a second backup copy to an independent storage location before relying on this as a complete long-term recovery arrangement. Neither backup nor passphrase is committed to Git.
 
+#### One-time isolated restore acceptance
+
+The CI workflow includes a restore job that runs only on a push to `public-release-preparation` whose commit message contains `[GATE6-RESTORE]`. It is not a deploy job and never targets the Render source database.
+
+Before creating that marked commit, add these temporary repository Actions secrets:
+- `GATE6_BACKUP_B64`: Base64 text of the rotated encrypted snapshot.
+- `GATE6_BACKUP_PASSPHRASE`: the rotated snapshot passphrase.
+- `GATE6_RESTORE_DATABASE_URL`: the isolated Gate 6 Supabase project's shared **Session pooler** connection string, using port 5432 and `sslmode=require`.
+
+The workflow validates the backup SHA-256 and restricts the connection URL to the isolated test project's session-pooler identity. The restore utility still independently rejects the source database and any non-empty target usage table. The passphrase can be supplied through `AI_DUO_RESTORE_PASSPHRASE`; local interactive prompting remains supported.
+
+After the one-time restore result is recorded, delete the temporary repository Actions secrets and rotate the isolated test project's database password. Keep the restored test project isolated; it is not an application backend.
+
 #### Rotated artifact and isolated restore exercise — 2026-12-29
 
 - Snapshot timestamp: `2026-12-29T15:52:33Z` (same consistent source snapshot; re-encrypted, not recaptured).

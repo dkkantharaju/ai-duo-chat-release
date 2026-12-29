@@ -9,7 +9,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from restore_postgres_snapshot import restore_snapshot, validate_snapshot
+from restore_postgres_snapshot import restore_snapshot, validate_snapshot, get_restore_passphrase
 
 TEST_DATABASE_URL = os.environ.get("TEST_POSTGRES_URL", "")
 
@@ -147,3 +147,21 @@ def test_restore_rejects_malformed_identity_hashes(table, invalid_hash):
 
     with pytest.raises(ValueError, match="identity hash"):
         validate_snapshot(doc)
+
+
+
+def test_restore_passphrase_uses_environment_without_prompt(monkeypatch):
+    monkeypatch.setenv("AI_DUO_RESTORE_PASSPHRASE", "test-only-passphrase")
+    monkeypatch.setattr(
+        "restore_postgres_snapshot.getpass.getpass",
+        lambda _prompt: pytest.fail("Interactive prompt must not be used in CI"),
+    )
+
+    assert get_restore_passphrase() == "test-only-passphrase"
+
+
+def test_restore_passphrase_rejects_empty_environment_value(monkeypatch):
+    monkeypatch.setenv("AI_DUO_RESTORE_PASSPHRASE", "")
+
+    with pytest.raises(ValueError, match="must not be empty"):
+        get_restore_passphrase()
