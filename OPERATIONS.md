@@ -103,6 +103,10 @@ Suggested Cloudflare/Render sequence (see [Render custom-domain instructions](ht
 
 Start with [Cloudflare's rate-limiting guidance](https://developers.cloudflare.com/waf/rate-limiting-rules/) and [best practices](https://developers.cloudflare.com/waf/rate-limiting-rules/best-practices/). Cloudflare rate limits are a mitigation layer, not a precise billing or request-count guarantee. IP-based counters can group multiple legitimate users behind one NAT. Tune them using observed traffic, and combine with the application's verified Google identity controls and request counters.
 
+### Turnstile is a separate application integration
+
+Cloudflare Turnstile is not currently integrated into AI Duo Chat. A Turnstile widget must be rendered in the relevant authentication flow and its token must be verified server-side; adding only a browser widget or a Cloudflare page rule would not protect the application's sign-in authorization. See [Cloudflare's form-protection guide](https://developers.cloudflare.com/turnstile/tutorials/login-pages/). The current Streamlit built-in Google OIDC sign-in flow does not expose a simple place to insert this verification, so do not claim Turnstile protection until a dedicated, tested authentication integration exists.
+
 Do not read `st.context.ip_address` or a user-supplied forwarding header as a security identity inside this application. Cloudflare specifically recommends authenticating the Cloudflare-to-origin connection before relying on visitor-IP headers; see [Cloudflare's HTTP header trust guidance](https://developers.cloudflare.com/fundamentals/reference/http-headers/). Only add app-side IP logic after the reverse-proxy trust chain is explicitly designed and verified.
 
 ## 5. Hosted acceptance checklist
