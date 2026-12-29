@@ -11,7 +11,6 @@ import argparse
 import json
 import sqlite3
 from pathlib import Path
-from urllib.parse import quote
 
 TABLES = (
     "usage_users",
@@ -34,65 +33,69 @@ def _open_source(path: str):
     return connection
 
 
+def _inspect_sqlite_connection(connection, path: str) -> dict:
+    """Validate an already-open, read-only SQLite snapshot."""
+    table_names = {
+        row["name"]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    required = {"usage_users", "usage_events", "usage_denials", "usage_meta"}
+    missing = required - table_names
+    if missing:
+        raise ValueError(
+            "The SQLite database is missing required usage tables: "
+            + ", ".join(sorted(missing))
+        )
+
+    quick_check = connection.execute("PRAGMA quick_check").fetchone()[0]
+    if quick_check != "ok":
+        raise ValueError("The SQLite source database failed its integrity check.")
+
+    foreign_key_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
+    if foreign_key_errors:
+        raise ValueError("The SQLite source database has foreign-key integrity errors.")
+
+    counts = {}
+    for table in TABLES:
+        if table not in table_names:
+            counts[table] = 0
+            continue
+        counts[table] = connection.execute(
+            f"SELECT COUNT(*) FROM {table}"
+        ).fetchone()[0]
+
+    denial_columns = {
+        row["name"]
+        for row in connection.execute("PRAGMA table_info(usage_denials)")
+    }
+    source_meta = {
+        row["meta_key"]: row["meta_value"]
+        for row in connection.execute(
+            "SELECT meta_key, meta_value FROM usage_meta"
+        ).fetchall()
+    }
+    if "last_seen_epoch" not in source_meta:
+        raise ValueError("The SQLite source has no usage clock metadata.")
+
+    return {
+        "source": str(Path(path).expanduser().resolve()),
+        "counts": counts,
+        "has_suspension_table": "usage_user_blocks" in table_names,
+        "has_denial_attempt_count": "attempt_count" in denial_columns,
+        "last_seen_epoch": int(source_meta["last_seen_epoch"]),
+    }
+
+
 def inspect_sqlite_source(path: str) -> dict:
     """Read and validate the SQLite source without modifying it."""
     connection = _open_source(path)
     try:
         connection.execute("BEGIN")
-        table_names = {
-            row["name"]
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            ).fetchall()
-        }
-        required = {"usage_users", "usage_events", "usage_denials", "usage_meta"}
-        missing = required - table_names
-        if missing:
-            raise ValueError(
-                "The SQLite database is missing required usage tables: "
-                + ", ".join(sorted(missing))
-            )
-
-        quick_check = connection.execute("PRAGMA quick_check").fetchone()[0]
-        if quick_check != "ok":
-            raise ValueError("The SQLite source database failed its integrity check.")
-
-        foreign_key_errors = connection.execute("PRAGMA foreign_key_check").fetchall()
-        if foreign_key_errors:
-            raise ValueError("The SQLite source database has foreign-key integrity errors.")
-
-        counts = {}
-        for table in TABLES:
-            if table not in table_names:
-                counts[table] = 0
-                continue
-            counts[table] = connection.execute(
-                f"SELECT COUNT(*) FROM {table}"
-            ).fetchone()[0]
-
-        denial_columns = {
-            row["name"]
-            for row in connection.execute("PRAGMA table_info(usage_denials)")
-        }
-        source_meta = {
-            row["meta_key"]: row["meta_value"]
-            for row in connection.execute(
-                "SELECT meta_key, meta_value FROM usage_meta"
-            ).fetchall()
-        }
-        if "last_seen_epoch" not in source_meta:
-            raise ValueError("The SQLite source has no usage clock metadata.")
-
-        return {
-            "source": str(Path(path).expanduser().resolve()),
-            "counts": counts,
-            "has_suspension_table": "usage_user_blocks" in table_names,
-            "has_denial_attempt_count": "attempt_count" in denial_columns,
-            "last_seen_epoch": int(source_meta["last_seen_epoch"]),
-        }
+        return _inspect_sqlite_connection(connection, path)
     finally:
         connection.close()
-
 
 def _postgres_connect(database_url: str):
     try:
@@ -254,12 +257,16 @@ def migrate_sqlite_to_postgres(
     """Inspect or migrate. The default path performs no writes to either DB."""
     if not isinstance(database_url, str) or not database_url.strip():
         raise ValueError("A PostgreSQL connection URL is required.")
-    source_info = inspect_sqlite_source(sqlite_path)
-
     source = _open_source(sqlite_path)
     try:
         source.execute("BEGIN")
+        source_info = _inspect_sqlite_connection(source, sqlite_path)
         rows = _load_source_rows(source, source_info)
+        for table in TABLES:
+            if len(rows[table]) != source_info["counts"][table]:
+                raise RuntimeError(
+                    f"SQLite snapshot row count changed while reading {table}."
+                )
     finally:
         source.close()
 
