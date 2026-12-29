@@ -1008,6 +1008,23 @@ class SQLiteUsageGuard:
             )
             connection.execute("DELETE FROM usage_events WHERE created_at < ?", (now - 172800,))
             connection.execute("DELETE FROM usage_denials WHERE created_at < ?", (now - 172800,))
+            inactive_before = now - 30 * 86400
+            connection.execute(
+                """
+                DELETE FROM usage_events
+                WHERE user_hash IN (
+                    SELECT user_hash FROM usage_users WHERE last_seen_at < ?
+                )
+                """,
+                (inactive_before,),
+            )
+            connection.execute(
+                "DELETE FROM usage_users WHERE last_seen_at < ?",
+                (inactive_before,),
+            )
+            # Keep suspension markers until an administrator restores the
+            # account or the user explicitly deletes app data. They are
+            # intentionally independent of the 30-day usage-profile TTL.
             connection.execute("COMMIT")
             since = now - hours * 3600
             chat_turns = connection.execute(

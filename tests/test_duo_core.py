@@ -935,3 +935,35 @@ def test_sqlite_usage_guard_rejects_invalid_suspension_arguments(tmp_path):
     with pytest.raises(ValueError, match="identity"):
         guard.set_user_suspended("", True)
 
+def test_admin_snapshot_purges_inactive_profiles_but_retains_suspension_markers(tmp_path):
+    import sqlite3
+
+    clock = [1000]
+    database = tmp_path / "usage.sqlite3"
+    guard = SQLiteUsageGuard(
+        database,
+        identity_secret="test-identity-secret-that-is-at-least-32-chars",
+        clock=lambda: clock[0],
+    )
+    email = "inactive-suspended@example.com"
+
+    assert guard.reserve_chat_turn(email)[0]
+    assert guard.set_user_suspended(email, True)
+
+    clock[0] += 31 * 86400
+    snapshot = guard.admin_usage_snapshot(hours=24, top_n=10)
+    assert snapshot["registered_users_30d"] == 0
+    assert snapshot["chat_turns"] == 0
+
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM usage_users").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM usage_events").fetchone()[0] == 0
+        # Suspension is an explicit admin decision, retained until restore/deletion.
+        assert connection.execute("SELECT COUNT(*) FROM usage_user_blocks").fetchone()[0] == 1
+
+    assert guard.is_user_suspended(email)
+    assert guard.delete_user_data(email) == 1
+    assert not guard.is_user_suspended(email)
+
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM usage_user_blocks").fetchone()[0] == 0
