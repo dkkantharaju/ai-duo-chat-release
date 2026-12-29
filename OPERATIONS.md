@@ -138,7 +138,22 @@ A one-off encrypted application-data snapshot was captured from the active Rende
 - Artifact: `ai-duo-chat-staging-20261229.aes`
 - SHA-256: `5ddc2489dec87288a828fbbf76b74155726d3de7fbacb839939b2420b5ab8065`
 
-The artifact and checksum are provided separately in the working session, not committed to Git. The owner must save them in an approved durable backup location and store the passphrase separately. Do not treat a temporary conversation attachment as long-term backup retention. This evidence proves an encrypted application-table export and local decrypt round-trip only; it does **not** prove a restore into a separate PostgreSQL database or replace the full logical backup requirement.
+The initial artifact was re-encrypted after its passphrase had been exposed. The rotated file and checksum are stored in the user's private ChatGPT Library under `/AI Duo Chat Backups/`; the fresh passphrase is stored separately in Supabase Vault (secret name `ai_duo_chat_gate6_backup_passphrase`) in the isolated Gate 6 restore-test project. The owner must copy the passphrase into an independent password manager and download a second backup copy to an independent storage location before relying on this as a complete long-term recovery arrangement. Neither backup nor passphrase is committed to Git.
+
+#### Rotated artifact and isolated restore exercise — 2026-12-29
+
+- Snapshot timestamp: `2026-12-29T15:52:33Z` (same consistent source snapshot; re-encrypted, not recaptured).
+- Rotated artifact: `ai-duo-chat-staging-20261229-rotated.aes`
+- SHA-256: `5c3933eae888429f6564b27e217a17e19989bdbd6b3cea96e1839e1c5d3dfdd5`
+- Authenticated local decryption, snapshot-format validation, exact five-table validation, and 64-character identity-hash validation: passed.
+- Separate Supabase Free project: `ai-duo-gate6-restore-test` (`elqdqwhxibjlhumsstpg`, `ap-south-1`); project creation quote was $0/month.
+- All five usage tables were initialized in the isolated target; source rows were copied via the connected read-only Render query tool and SQL inserts (not by running `restore_postgres_snapshot.py` against the encrypted artifact).
+- Source and target row counts matched exactly: users 1, blocks 0, events 3, denials 0, meta 1.
+- Per-table PostgreSQL row fingerprints matched for all five tables. Target schema has the expected columns, primary keys, foreign key, 11 indexes, and sequence state; no orphan event rows or malformed user hashes were found.
+- The application's schema DDL and `usage_meta` initialization statement were replayed successfully without changing these row counts. This is a SQL-level schema check, **not** a runtime test of the Python `PostgresUsageGuard` class against the restored target.
+- Supabase's security advisor reported RLS disabled on all five tables in the target's exposed `public` schema. No RLS remediation was applied. Do not expose client/anon keys or use this temporary project as an application backend until the access model is explicitly secured.
+
+This exercise proves the encrypted artifact can be decrypted and validated locally, and separately proves that live staging usage rows can be copied into an isolated PostgreSQL target with exact row fingerprints. It does **not** yet prove that the repository restore utility can consume the rotated encrypted file and populate the target in one end-to-end run. It also does not replace a full logical backup of database roles, grants, and other database objects.
 
 ### Manual PostgreSQL logical backup
 
