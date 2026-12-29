@@ -8,7 +8,7 @@ from openai import OpenAI
 from google import genai
 from google.genai import types
 
-from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, is_admin_identity, validate_access_configuration, validate_oidc_configuration, reserve_provider_call_safely, clear_provider_credentials, delete_user_data_and_clear_session, validate_chat_prompt
+from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, is_admin_identity, validate_access_configuration, validate_oidc_configuration, reserve_provider_call_safely, clear_provider_credentials, clear_user_session_state, delete_user_data_and_clear_session, validate_chat_prompt
 from postgres_usage import PostgresUsageGuard
 
 # ---------------- PAGE SETTINGS ----------------
@@ -48,20 +48,6 @@ def get_claim(name, default=None):
         return st.user.get(name, default)
     except Exception:
         return getattr(st.user, name, default)
-
-
-def clear_user_session_state():
-    """Clear app-owned account data before logout or account reauthentication."""
-    clear_provider_credentials(st.session_state)
-    for field in (
-        "history",
-        "identity_email",
-        "admin_account_email",
-        "confirm_data_deletion",
-        "data_deletion_complete",
-        "data_deletion_error",
-    ):
-        st.session_state.pop(field, None)
 
 
 auth_config = get_auth_config()

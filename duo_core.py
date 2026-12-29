@@ -212,6 +212,23 @@ def clear_provider_credentials(session_state):
         session_state.pop(field, None)
 
 
+
+def clear_user_session_state(session_state):
+    """Clear all app-owned account state when an identity logs out or changes."""
+    if session_state is None or not hasattr(session_state, "pop"):
+        return
+    clear_provider_credentials(session_state)
+    for field in (
+        "history",
+        "identity_email",
+        "admin_account_email",
+        "confirm_data_deletion",
+        "data_deletion_complete",
+        "data_deletion_error",
+    ):
+        session_state.pop(field, None)
+
+
 def delete_user_data_and_clear_session(usage_guard, user_email, session_state):
     """Delete persisted usage metadata, then clear current session data."""
     if session_state is None or not hasattr(session_state, "pop"):
