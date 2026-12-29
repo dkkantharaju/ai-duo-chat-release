@@ -6,7 +6,7 @@ from openai import OpenAI
 from google import genai
 from google.genai import types
 
-from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, is_admin_identity, validate_access_configuration, reserve_provider_call_safely, clear_provider_credentials, delete_user_data_and_clear_session
+from duo_core import request_openai, request_gemini, combined_assessment, SQLiteUsageGuard, build_previous_context, provider_result_status, is_authorized_identity, is_admin_identity, validate_access_configuration, validate_oidc_configuration, reserve_provider_call_safely, clear_provider_credentials, delete_user_data_and_clear_session
 from postgres_usage import PostgresUsageGuard
 
 # ---------------- PAGE SETTINGS ----------------
@@ -49,19 +49,13 @@ def get_claim(name, default=None):
 
 
 auth_config = get_auth_config()
-required_auth_fields = (
-    "redirect_uri",
-    "cookie_secret",
-    "client_id",
-    "client_secret",
-    "server_metadata_url",
-)
-auth_configured = (
-    all(isinstance(auth_config.get(key), str) and auth_config.get(key).strip() for key in required_auth_fields)
-    and len(auth_config.get("cookie_secret", "")) >= 32
-    and auth_config.get("redirect_uri", "").startswith("https://")
-    and auth_config.get("redirect_uri", "").endswith("/oauth2callback")
-)
+if not validate_oidc_configuration(auth_config):
+    st.error(
+        "AI Duo Chat sign-in is disabled because the Google OIDC configuration "
+        "is missing or invalid. Check the required auth settings and use an "
+        "HTTPS redirect URI (localhost HTTP is allowed for local development)."
+    )
+    st.stop()
 
 try:
     access_mode, allowed_emails, admin_emails = validate_access_configuration(
