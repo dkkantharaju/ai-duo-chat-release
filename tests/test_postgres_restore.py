@@ -9,7 +9,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from restore_postgres_snapshot import restore_snapshot
+from restore_postgres_snapshot import restore_snapshot, validate_snapshot
 
 TEST_DATABASE_URL = os.environ.get("TEST_POSTGRES_URL", "")
 
@@ -133,3 +133,17 @@ def test_encrypted_snapshot_restore_round_trip_in_isolated_postgres_database():
                     sql.Identifier(database_name)
                 )
             )
+
+
+
+@pytest.mark.parametrize(
+    "table",
+    ["usage_users", "usage_user_blocks", "usage_events", "usage_denials"],
+)
+@pytest.mark.parametrize("invalid_hash", ["not-a-hash", "A" * 64, "a" * 63])
+def test_restore_rejects_malformed_identity_hashes(table, invalid_hash):
+    doc = _snapshot()
+    doc["tables"][table][0]["user_hash"] = invalid_hash
+
+    with pytest.raises(ValueError, match="identity hash"):
+        validate_snapshot(doc)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import getpass
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -34,6 +35,9 @@ COLUMNS = {
     ),
     "usage_meta": ("meta_key", "meta_value"),
 }
+
+IDENTITY_HASH = re.compile(r"^[0-9a-f]{64}$")
+
 
 DDL = (
     """CREATE TABLE IF NOT EXISTS usage_users (
@@ -98,6 +102,13 @@ def validate_snapshot(doc: dict) -> None:
         for row in rows:
             if not isinstance(row, dict) or set(row) != set(COLUMNS[table]):
                 raise ValueError(f"Unexpected columns in {table}; refusing restore.")
+            if "user_hash" in row and (
+                not isinstance(row["user_hash"], str)
+                or not IDENTITY_HASH.fullmatch(row["user_hash"])
+            ):
+                raise ValueError(
+                    f"Invalid pseudonymous identity hash in {table}; refusing restore."
+                )
 
 
 def decrypt_snapshot(path: Path, passphrase: str) -> dict:
