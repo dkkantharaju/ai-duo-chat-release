@@ -344,7 +344,7 @@ Run these checks on staging first and record date, commit, app version, and resu
 
 ## 7. Gate 8 — monitoring, incident response and user support
 
-This is the minimum operator procedure for the restricted beta. It is a runbook, not evidence that monitoring integrations or a staffed support channel are already deployed. Gate 8 remains open until an owner and backup operator rehearse the procedure on staging and record the outcome.
+This is the minimum operator procedure for the restricted beta. It is a runbook, not evidence that monitoring integrations or a staffed support channel are already deployed. **Owner-approved solo-operator model:** one named owner may fulfil the incident-lead and operator roles; a separate backup operator is not a Gate 8 prerequisite. The owner must document the single-operator continuity risk and compensating controls (secure recovery access, credential revocation/rotation, service/account containment, and a recoverable runbook). Gate 8 remains open until the owner rehearses the procedure on staging, records the outcome, and satisfies the support-readiness requirements below.
 
 ### Routine monitoring
 
@@ -376,13 +376,13 @@ At the start and end of each operating day, the designated operator should:
 
 ### User support and escalation
 
-Before any public preview, the owner must designate a monitored support contact and a backup operator, publish the support route in the app or its landing page, define expected response hours, and test that a user can submit a report and receive an acknowledgement. The support route must not ask users to send provider API keys, passwords, OAuth tokens, or private conversation content. Until this exists, support readiness is not met and public registration must remain disabled.
+Before any public preview, the owner must designate a monitored support contact, publish the support route in the app or its landing page, define expected response hours, and test that a user can submit a report and receive an acknowledgement. A separate backup operator is not required under the owner-approved solo-operator model; the owner must document how access and incident response will be recovered if the owner is unavailable. The support route must not ask users to send provider API keys, passwords, OAuth tokens, or private conversation content. Until the support route is published and its acknowledgement test succeeds, support readiness is not met and public registration must remain disabled.
 
 ### Staging rehearsal record
 
 Complete this record during an owner-approved staging exercise; do not mark it complete from a documentation or CI test alone:
 
-- [ ] Named incident lead and backup operator confirmed.
+- [ ] Sole operator/incident lead (owner) confirmed; solo-operator risk and continuity controls documented. Backup operator explicitly waived under the owner-approved solo-operator model.
 - [ ] Support contact and response hours published and tested.
 - [ ] Simulated provider outage triaged without repeated API calls or credential disclosure.
 - [ ] Simulated suspicious account suspended and restored by an authorized admin.
