@@ -1,0 +1,135 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ai_duo_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ai_duo_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/ai_duo_test
+    steps:
+      # Pin third-party actions to verified immutable commit SHAs.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install Pillow build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libjpeg-dev zlib1g-dev
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+      - name: Compile Python
+        run: python -m compileall -q app.py duo_core.py postgres_usage.py migrate_usage_sqlite_to_postgres.py tests
+      - name: Run regression tests
+        run: python -m pytest -q
+      - name: Validate Render startup script
+        run: bash -n render_start.sh
+      - name: Audit Python dependencies
+        run: |
+          python -m pip install pip-audit
+          pip-audit -r requirements.txt
+
+  gate6-restore:
+    name: Gate 6 encrypted restore acceptance
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/public-release-preparation' && contains(github.event.head_commit.message, '[GATE6-RESTORE]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the feature branch
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Install restore dependencies
+        run: python -m pip install "psycopg[binary]==3.3.11" "cryptography==51.0.1"
+      - name: Decode and verify the approved encrypted snapshot
+        env:
+          GATE6_BACKUP_B64: ${{ secrets.GATE6_BACKUP_B64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          test -n "$GATE6_BACKUP_B64" || { echo "Missing GATE6_BACKUP_B64 secret."; exit 1; }
+          printf '%s' "$GATE6_BACKUP_B64" | base64 --decode > "$RUNNER_TEMP/gate6-restore.aes"
+          printf '%s  %s\n' "5c3933eae888429f6564b27e217a17e19989bdbd6b3cea96e1839e1c5d3dfdd5" "$RUNNER_TEMP/gate6-restore.aes" | sha256sum --check --status
+          echo "Approved encrypted snapshot checksum verified."
+      - name: Confirm isolated Supabase session-pooler target
+        env:
+          AI_DUO_RESTORE_DATABASE_URL: ${{ secrets.GATE6_RESTORE_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          set +x
+          python - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+
+          raw_url = os.environ.get("AI_DUO_RESTORE_DATABASE_URL", "")
+          expected_user = "postgres.elqdqwhxibjlhumsstpg"
+          try:
+              url = urlsplit(raw_url)
+              checks = {
+                  "PostgreSQL URL scheme": url.scheme in {"postgres", "postgresql"},
+                  "Supabase shared pooler host": bool(
+                      url.hostname and url.hostname.endswith(".pooler.supabase.com")
+                  ),
+                  "project-specific pooler username": url.username == expected_user,
+                  "Session pooler port 5432": url.port == 5432,
+                  "postgres database path": url.path == "/postgres",
+              }
+          except ValueError:
+              raise SystemExit(
+                  "Database URL could not be parsed. Copy the Session pooler URI again "
+                  "and percent-encode reserved characters in the database password."
+              )
+
+          failed = [name for name, passed in checks.items() if not passed]
+          if failed:
+              raise SystemExit(
+                  "Database URL validation failed for: " + ", ".join(failed)
+                  + ". Copy the URI directly from Supabase Connect > Session pooler; "
+                    "do not use Direct or Transaction pooler. Percent-encode reserved "
+                    "characters in the password."
+              )
+          print(
+              "Isolated Gate 6 Supabase Session pooler target verified. "
+              "TLS will be enforced by the restore client."
+          )
+          PY
+      - name: Restore and verify the encrypted snapshot
+        env:
+          AI_DUO_RESTORE_DATABASE_URL: ${{ secrets.GATE6_RESTORE_DATABASE_URL }}
+          AI_DUO_RESTORE_PASSPHRASE: ${{ secrets.GATE6_BACKUP_PASSPHRASE }}
+        run: python restore_postgres_snapshot.py "$RUNNER_TEMP/gate6-restore.aes"
+      - name: Remove temporary encrypted backup
+        if: always()
+        run: rm -f "$RUNNER_TEMP/gate6-restore.aes"
