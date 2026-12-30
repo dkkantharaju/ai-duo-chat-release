@@ -376,14 +376,14 @@ At the start and end of each operating day, the designated operator should:
 
 ### User support and escalation
 
-Owner-selected support policy for the solo-operator beta: use the first verified identity in `ADMIN_EMAILS` as the support mailbox. The app sign-in screen displays a `mailto:` support link using that address. Requests may be submitted 24/7; the owner's target is to acknowledge each report within 24 hours. This is an acknowledgement target, not a promise of continuous live monitoring or guaranteed resolution within 24 hours. A separate backup operator is not required under the owner-approved solo-operator model; the owner must document how access and incident response will be recovered if unavailable. The support route must not ask users to send provider API keys, passwords, OAuth tokens, or private conversation content. Before public preview, verify the deployed sign-in screen shows the correct mailbox and send a test report from a separate user mailbox; record receipt and acknowledgement. Until that test succeeds, support readiness is not met and public registration must remain disabled.
+Owner-selected support policy for the solo-operator beta: use the first verified identity in `ADMIN_EMAILS` as the support mailbox. The app displays a `mailto:` support link only after Google sign-in and authorization succeed; unauthenticated visitors and unauthorized accounts must not see it. Requests may be submitted 24/7; the owner's target is to acknowledge each report within 24 hours. This is an acknowledgement target, not a promise of continuous live monitoring or guaranteed resolution within 24 hours. A separate backup operator is not required under the owner-approved solo-operator model; the owner must document how access and incident response will be recovered if unavailable. The support route must not ask users to send provider API keys, passwords, OAuth tokens, or private conversation content. Before public preview, verify the deployed authenticated app shows the correct mailbox and send a test report from a separate user mailbox; record receipt and acknowledgement. Until that test succeeds, support readiness is not met and public registration must remain disabled.
 
 ### Staging rehearsal record
 
 Complete this record during an owner-approved staging exercise; do not mark it complete from a documentation or CI test alone:
 
 - [ ] Sole operator/incident lead (owner) confirmed; solo-operator risk and continuity controls documented. Backup operator explicitly waived under the owner-approved solo-operator model.
-- [ ] The first verified `ADMIN_EMAILS` address is intentionally designated as the support mailbox; the deployed sign-in screen displays its mailto link and the 24/7 submission / 24-hour acknowledgement policy.
+- [ ] The first verified `ADMIN_EMAILS` address is intentionally designated as the support mailbox; the deployed authenticated app displays its mailto link and the 24/7 submission / 24-hour acknowledgement policy only after successful sign-in and authorization.
 - [ ] A separate test mailbox submits a support report; owner records receipt and sends an acknowledgement within the target window.
 - [ ] Simulated provider outage triaged without repeated API calls or credential disclosure.
 - [ ] Simulated suspicious account suspended and restored by an authorized admin.
