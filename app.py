@@ -69,6 +69,16 @@ except ValueError as exc:
     st.error(f"AI Duo Chat access is disabled: {exc}")
     st.stop()
 
+# Public support route: use the first verified owner/admin identity configured by the operator.
+# This exposes only the support mailbox, not the full admin list or any secret values.
+if admin_emails:
+    support_email = admin_emails[0]
+    st.caption(
+        f"Support: [{support_email}](mailto:{support_email}) · "
+        "Requests accepted 24/7; target acknowledgement within 24 hours. "
+        "Do not email passwords, API keys, OAuth tokens, or private chat content."
+    )
+
 if not bool(get_claim("is_logged_in", False)):
     clear_user_session_state(st.session_state)
     if access_mode == "invite_only":
