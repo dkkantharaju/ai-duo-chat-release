@@ -75,6 +75,10 @@ These request-count ceilings are durable usage safeguards, **not a rupee or doll
 
 An OpenAI API account with no available credits will continue to return a provider error; no credits are purchased or billing settings changed by this project. Gemini quota and billing are separate. A consumer ChatGPT or Google AI subscription does not fund the corresponding developer API.
 
+## Support
+
+The sign-in screen displays a support email link using the first verified address in the server-side `ADMIN_EMAILS` setting. Support requests may be submitted 24/7; the sole operator targets an initial acknowledgement within 24 hours. This is not continuous live monitoring or a guaranteed resolution time. Do not send provider API keys, passwords, OAuth tokens, or private conversation content by email.
+
 ## Data and privacy
 
 Questions and bounded prior conversation context are sent to each configured provider independently to generate its response. If combined assessment is enabled, the question and both providers' responses are also sent to OpenAI; this includes sharing Gemini's response with OpenAI. Review the applicable provider privacy terms and data controls before use.
