@@ -389,7 +389,7 @@ Complete this record during an owner-approved staging exercise; do not mark it c
 - [x] Simulated suspicious account suspended and restored by an authorized admin on staging; owner confirmed both actions worked (owner-reported, 2026-12-30; account identity intentionally omitted).
 - [x] Owner reports that redacted incident evidence was captured without secrets or conversation content (2026-12-30); evidence retained privately, not committed to Git.
 - [x] Owner reports practising the database recovery response and support-mailbox incident acknowledgement/recovery update (2026-12-30). Outcomes reviewed in the Gate 8 tabletop; no production changes made.
-- [ ] Owner reviewed and accepted the rehearsal evidence.
+- [x] Owner reviewed and accepted the Gate 8 rehearsal evidence and documented limitations on 2026-12-30. This acceptance does not authorize PR merge, production deployment, or public registration.
 
 ## 8. Release gates
 
