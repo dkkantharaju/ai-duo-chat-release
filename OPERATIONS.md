@@ -384,9 +384,9 @@ Complete this record during an owner-approved staging exercise; do not mark it c
 
 - [ ] Sole operator/incident lead (owner) confirmed; solo-operator risk and continuity controls documented. Backup operator explicitly waived under the owner-approved solo-operator model.
 - [ ] The first verified `ADMIN_EMAILS` address is intentionally designated as the support mailbox; the deployed authenticated app displays its mailto link and the 24/7 submission / 24-hour acknowledgement policy only after successful sign-in and authorization.
-- [ ] A separate test mailbox submits a support report; owner records receipt and sends an acknowledgement within the target window.
+- [x] A separate test mailbox submitted a support report; owner confirmed receipt and sent an acknowledgement within the target window (owner-reported, 2026-12-30; message details and addresses intentionally omitted).
 - [ ] Simulated provider outage triaged without repeated API calls or credential disclosure.
-- [ ] Simulated suspicious account suspended and restored by an authorized admin.
+- [x] Simulated suspicious account suspended and restored by an authorized admin on staging; owner confirmed both actions worked (owner-reported, 2026-12-30; account identity intentionally omitted).
 - [ ] Redacted incident evidence captured without secrets or conversation content.
 - [ ] Recovery and user-notification steps rehearsed; outcome and follow-up actions recorded.
 - [ ] Owner reviewed and accepted the rehearsal evidence.
